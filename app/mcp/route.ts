@@ -14,9 +14,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-const handler = createMcpHandler((server) => {
-  registerTwiggyTools(server as unknown as ServerLike);
-});
+const handler = createMcpHandler(
+    (server) => {
+      registerTwiggyTools(server as unknown as ServerLike);
+    },
+    { serverInfo: { name: "twiggy-genie", version: "1.0.0" } },
+  );
 
 /** Called on EVERY request. Unknown, expired or wrong-kind tokens get a 401 before any tool runs. */
 async function verifyToken(_req: Request, bearerToken?: string): Promise<AuthInfo | undefined> {
