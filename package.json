@@ -1,0 +1,24 @@
+{
+    "name": "twiggy-genie",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "engines": { "node": ">=22" },
+    "scripts": {
+      "test": "tsx --test tests/*.test.ts",
+      "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
+      "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
+      "db:seed:dry": "tsx scripts/seed.ts --dry-run",
+      "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+      "pg": "^8.13.0",
+      "zod": "^3.25.0"
+    },
+    "devDependencies": {
+      "@types/node": "^22.0.0",
+      "@types/pg": "^8.11.0",
+      "tsx": "^4.19.0",
+      "typescript": "^5.6.0"
+    }
+  }
