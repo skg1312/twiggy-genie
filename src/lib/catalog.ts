@@ -1,0 +1,213 @@
+/**
+ * Catalogue logic: restaurant search and menus. Pure functions: they take rows that were
+ * already loaded from the database, so every rule can be tested against the real dataset
+ * without a database connection.
+ *
+ * SAFETY: search and menus apply the user's diet and allergens THEMSELVES (through
+ * checkDish), so unsafe dishes are never offered. add_to_cart checks again later:
+ * two independent layers.
+ */
+import { checkDish } from "./guardrails";
+import { etaMinutes, haversineKm, travelMinutes, type Point } from "./geo";
+import type { Diet, VegType } from "./types";
+
+// ------------------------------------------------------------------ types
+
+/** Who is shopping: their diet, allergens, and where food is delivered. */
+export interface ShopperContext extends Point {
+  diet: Diet;
+  allergens: string[];
+  city: string;
+}
+
+/** One dish joined with its restaurant: the flat shape of the database query. */
+export interface CatalogRow {
+  restaurant_id: string; restaurant_name: string; city: string; cuisine: string;
+  restaurant_rating: number; price_band: number;
+  description_safe: string;                       // never the raw description
+  r_lat: number; r_lng: number; is_open: boolean;
+  dish_id: string; dish_name: string; veg_type: VegType; jain_friendly: boolean;
+  spice_level: number; allergens: string[]; price: number; prep_minutes: number; dish_rating: number;
+}
+
+export interface SearchFilters {
+  cuisine?: string;
+  vegOnly?: boolean;        // only dishes that are strictly vegetarian
+  maxPrice?: number;        // per dish, in rupees
+  minRating?: number;       // restaurant rating
+  maxEtaMinutes?: number;   // prep + travel
+  minSpice?: number;        // 0..5
+  query?: string;           // text in the dish name
+  limit?: number;
+}
+
+export interface DishView {
+  id: string; name: string; veg_type: VegType; jain_friendly: boolean;
+  spice_level: number; allergens: string[]; price: number; prep_minutes: number;
+  rating: number; eta_minutes: number;
+}
+
+export interface RestaurantHit {
+  id: string; name: string; cuisine: string; rating: number; price_band: number;
+  description: string; distance_km: number; travel_minutes: number;
+  eta_minutes: number;              // of the fastest dish SHOWN in matching_dishes
+  matching_dish_count: number;
+  matching_dishes: DishView[];      // best few, not all
+}
+
+export interface SearchResponse {
+  total_matching_restaurants: number;
+  restaurants: RestaurantHit[];
+}
+
+export const SEARCH_LIMIT_DEFAULT = 10;
+export const SEARCH_LIMIT_MAX = 25;
+export const DISHES_PER_RESTAURANT = 3;
+
+// ------------------------------------------------------------------ helpers
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+/** Clean untrusted filter input: drop junk, lowercase text, clamp the limit. */
+export function normalizeFilters(f: SearchFilters) {
+  return {
+    cuisine: f.cuisine?.trim().toLowerCase() || undefined,
+    query: f.query?.trim().toLowerCase().slice(0, 100) || undefined,
+    vegOnly: f.vegOnly === true,
+    maxPrice: finite(f.maxPrice) ? f.maxPrice : undefined,
+    minRating: finite(f.minRating) ? f.minRating : undefined,
+    maxEtaMinutes: finite(f.maxEtaMinutes) ? f.maxEtaMinutes : undefined,
+    minSpice: finite(f.minSpice) ? f.minSpice : undefined,
+    limit: Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor(finite(f.limit) ? f.limit : SEARCH_LIMIT_DEFAULT))),
+  };
+}
+
+/** "dessert" should find "Desserts"; "indian" finds both North and South Indian. */
+const cuisineMatches = (restaurantCuisine: string, wanted: string) => {
+  const rc = restaurantCuisine.toLowerCase();
+  return rc.includes(wanted) || wanted.includes(rc);
+};
+
+// ------------------------------------------------------------------ search
+
+export function searchCatalog(rows: CatalogRow[], user: ShopperContext, filters: SearchFilters = {}): SearchResponse {
+  const f = normalizeFilters(filters);
+  const groups = new Map<string, { hit: RestaurantHit; dishes: DishView[] }>();
+
+  for (const r of rows) {
+    if (!r.is_open) continue;                                   // closed restaurants never appear
+    if (r.city !== user.city) continue;                         // search is for the user's city
+    if (f.cuisine && !cuisineMatches(r.cuisine, f.cuisine)) continue;
+    if (f.minRating !== undefined && r.restaurant_rating < f.minRating) continue;
+    if (f.vegOnly && r.veg_type !== "veg") continue;
+    if (f.maxPrice !== undefined && r.price > f.maxPrice) continue;
+    if (f.minSpice !== undefined && r.spice_level < f.minSpice) continue;
+    if (f.query && !r.dish_name.toLowerCase().includes(f.query)) continue;
+
+    // The safety gate: diet + allergens. Unsafe dishes are dropped silently from results.
+    const safe = checkDish(user, {
+      id: r.dish_id, name: r.dish_name, veg_type: r.veg_type,
+      jain_friendly: r.jain_friendly, allergens: r.allergens,
+    });
+    if (!safe.ok) continue;
+
+    const km = haversineKm(user, { lat: r.r_lat, lng: r.r_lng });
+    const eta = etaMinutes(r.prep_minutes, km);
+    if (f.maxEtaMinutes !== undefined && eta > f.maxEtaMinutes) continue;
+
+    let g = groups.get(r.restaurant_id);
+    if (!g) {
+      g = {
+        dishes: [],
+        hit: {
+          id: r.restaurant_id, name: r.restaurant_name, cuisine: r.cuisine,
+          rating: r.restaurant_rating, price_band: r.price_band, description: r.description_safe,
+          distance_km: round1(km), travel_minutes: travelMinutes(km),
+          eta_minutes: eta, matching_dish_count: 0, matching_dishes: [],
+        },
+      };
+      groups.set(r.restaurant_id, g);
+    }
+    g.dishes.push({
+      id: r.dish_id, name: r.dish_name, veg_type: r.veg_type, jain_friendly: r.jain_friendly,
+      spice_level: r.spice_level, allergens: r.allergens, price: r.price,
+      prep_minutes: r.prep_minutes, rating: r.dish_rating, eta_minutes: eta,
+    });
+  }
+
+  const hits: RestaurantHit[] = [...groups.values()].map(({ hit, dishes }) => {
+    dishes.sort((a, b) => b.rating - a.rating || a.price - b.price || a.id.localeCompare(b.id));
+    const shown = dishes.slice(0, DISHES_PER_RESTAURANT);
+    return {
+      ...hit,
+      // Computed from the dishes we actually show, so the number never contradicts them.
+      eta_minutes: Math.min(...shown.map((d) => d.eta_minutes)),
+      matching_dish_count: dishes.length,
+      matching_dishes: shown,
+    };
+  });
+  hits.sort((a, b) => b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.id.localeCompare(b.id));
+
+  return { total_matching_restaurants: hits.length, restaurants: hits.slice(0, f.limit) };
+}
+
+// ------------------------------------------------------------------ menus
+
+export interface MenuRestaurantRow {
+  id: string; name: string; city: string; cuisine: string; rating: number; price_band: number;
+  description_safe: string; open_hours: string; is_open: boolean; lat: number; lng: number;
+}
+export interface MenuDishRow {
+  id: string; name: string; veg_type: VegType; jain_friendly: boolean; spice_level: number;
+  allergens: string[]; price: number; prep_minutes: number; rating: number;
+}
+
+export interface MenuDishView extends DishView {
+  available_for_you: boolean;       // false => do NOT add to cart
+  blocked_reasons: string[];        // plain-English reasons, safe to show the user
+}
+
+export interface MenuView {
+  restaurant: {
+    id: string; name: string; cuisine: string; rating: number; price_band: number;
+    description: string; open_hours: string; is_open: boolean;
+  };
+  can_order: boolean;               // false when the restaurant is closed
+  same_city_as_you: boolean;
+  distance_km: number;
+  travel_minutes: number;
+  dishes: MenuDishView[];
+}
+
+/**
+ * The full menu. Unlike search, unsafe dishes are SHOWN but flagged, with the reason, so
+ * the agent can say "that contains shellfish" instead of pretending the dish does not exist.
+ */
+export function buildMenu(restaurant: MenuRestaurantRow, dishes: MenuDishRow[], user: ShopperContext): MenuView {
+  const km = haversineKm(user, { lat: restaurant.lat, lng: restaurant.lng });
+  return {
+    restaurant: {
+      id: restaurant.id, name: restaurant.name, cuisine: restaurant.cuisine,
+      rating: restaurant.rating, price_band: restaurant.price_band,
+      description: restaurant.description_safe,
+      open_hours: restaurant.open_hours, is_open: restaurant.is_open,
+    },
+    can_order: restaurant.is_open,
+    same_city_as_you: restaurant.city === user.city,
+    distance_km: round1(km),
+    travel_minutes: travelMinutes(km),
+    dishes: dishes.map((d) => {
+      const check = checkDish(user, {
+        id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, allergens: d.allergens,
+      });
+      return {
+        id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly,
+        spice_level: d.spice_level, allergens: d.allergens, price: d.price,
+        prep_minutes: d.prep_minutes, rating: d.rating, eta_minutes: etaMinutes(d.prep_minutes, km),
+        available_for_you: check.ok,
+        blocked_reasons: check.ok ? [] : check.violations.map((v) => v.message),
+      };
+    }),
+  };
+}
