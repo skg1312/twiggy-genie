@@ -102,6 +102,19 @@ export async function createEvalUser(profile: Profile): Promise<{ user: User; to
   return { user, token };
 }
 
+// ------------------------------------------------------------------ housekeeping for the public eval endpoint
+
+/** How many throwaway eval users were created in the last `seconds` (used for rate limiting). */
+export async function countRecentEvalUsers(seconds: number): Promise<number> {
+  const rows = await query<{ n: string }>(
+    "SELECT count(*) AS n FROM users WHERE is_eval AND created_at > now() - make_interval(secs => $1)", [seconds]);
+  return Number(rows[0]?.n ?? 0);
+}
+
+/** Deletes eval users (and, by cascade, their tokens, carts and orders) older than `days`. */
+export async function purgeOldEvalUsers(days: number): Promise<void> {
+  await query("DELETE FROM users WHERE is_eval AND created_at < now() - make_interval(days => $1)", [days]);
+}
 // ------------------------------------------------------------------ sign-up and login
 
 const Credentials = z.object({

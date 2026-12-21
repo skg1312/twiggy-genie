@@ -5,7 +5,7 @@
  * SAFETY RULE: an allergen we do not recognise is REJECTED, never silently dropped.
  * Dropping it would mean a user believes they are protected when they are not.
  */
-import { z } from "zod";
+import { z } from "zod/v4";
 import { ALLERGENS, DIETS, type Allergen, type Diet } from "./types";
 import { normalizeAllergens, normalizeDiet } from "./guardrails";
 
