@@ -31,15 +31,17 @@ export interface CatalogRow {
 }
 
 export interface SearchFilters {
-  cuisine?: string;
-  vegOnly?: boolean;        // only dishes that are strictly vegetarian
-  maxPrice?: number;        // per dish, in rupees
-  minRating?: number;       // restaurant rating
-  maxEtaMinutes?: number;   // prep + travel
-  minSpice?: number;        // 0..5
-  query?: string;           // text in the dish name
-  limit?: number;
-}
+    cuisine?: string;
+    vegOnly?: boolean;        // only dishes that are strictly vegetarian
+    maxPrice?: number;        // per dish, in rupees
+    minRating?: number;       // restaurant rating
+    maxEtaMinutes?: number;   // prep + travel
+    minSpice?: number;        // 0..5
+    maxSpice?: number;        // 0..5 ("less spicy")
+    restaurant?: string;      // text in the RESTAURANT name
+    query?: string;           // text in the dish name
+    limit?: number;
+  }
 
 export interface DishView {
   id: string; name: string; veg_type: VegType; jain_friendly: boolean;
@@ -71,17 +73,19 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
 
 /** Clean untrusted filter input: drop junk, lowercase text, clamp the limit. */
 export function normalizeFilters(f: SearchFilters) {
-  return {
-    cuisine: f.cuisine?.trim().toLowerCase() || undefined,
-    query: f.query?.trim().toLowerCase().slice(0, 100) || undefined,
-    vegOnly: f.vegOnly === true,
-    maxPrice: finite(f.maxPrice) ? f.maxPrice : undefined,
-    minRating: finite(f.minRating) ? f.minRating : undefined,
-    maxEtaMinutes: finite(f.maxEtaMinutes) ? f.maxEtaMinutes : undefined,
-    minSpice: finite(f.minSpice) ? f.minSpice : undefined,
-    limit: Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor(finite(f.limit) ? f.limit : SEARCH_LIMIT_DEFAULT))),
-  };
-}
+    return {
+      cuisine: f.cuisine?.trim().toLowerCase() || undefined,
+      query: f.query?.trim().toLowerCase().slice(0, 100) || undefined,
+      vegOnly: f.vegOnly === true,
+      maxPrice: finite(f.maxPrice) ? f.maxPrice : undefined,
+      minRating: finite(f.minRating) ? f.minRating : undefined,
+      maxEtaMinutes: finite(f.maxEtaMinutes) ? f.maxEtaMinutes : undefined,
+      minSpice: finite(f.minSpice) ? f.minSpice : undefined,
+      maxSpice: finite(f.maxSpice) ? f.maxSpice : undefined,
+      restaurant: f.restaurant?.trim().toLowerCase().slice(0, 100) || undefined,
+      limit: Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor(finite(f.limit) ? f.limit : SEARCH_LIMIT_DEFAULT))),
+    };
+  }
 
 /** "dessert" should find "Desserts"; "indian" finds both North and South Indian. */
 const cuisineMatches = (restaurantCuisine: string, wanted: string) => {
@@ -103,6 +107,8 @@ export function searchCatalog(rows: CatalogRow[], user: ShopperContext, filters:
     if (f.vegOnly && r.veg_type !== "veg") continue;
     if (f.maxPrice !== undefined && r.price > f.maxPrice) continue;
     if (f.minSpice !== undefined && r.spice_level < f.minSpice) continue;
+    if (f.maxSpice !== undefined && r.spice_level > f.maxSpice) continue;
+    if (f.restaurant && !r.restaurant_name.toLowerCase().includes(f.restaurant)) continue;
     if (f.query && !r.dish_name.toLowerCase().includes(f.query)) continue;
 
     // The safety gate: diet + allergens. Unsafe dishes are dropped silently from results.

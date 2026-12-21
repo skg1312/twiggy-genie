@@ -306,7 +306,8 @@ describe("how tool arguments reach the services", () => {
     const shop = new FakeShop(); const { call } = connect(shop);
     await call("search_restaurants", { cuisine: "Chinese", veg_only: true, max_price: 300, min_rating: null, max_eta_minutes: 30, min_spice: 3, query: null, limit: 5 });
     assert.deepEqual(shop.calls["search"]![0], {
-      cuisine: "Chinese", vegOnly: true, maxPrice: 300, minRating: undefined, maxEtaMinutes: 30, minSpice: 3, query: undefined, limit: 5,
+        cuisine: "Chinese", vegOnly: true, maxPrice: 300, minRating: undefined, maxEtaMinutes: 30, minSpice: 3,
+        maxSpice: undefined, restaurant: undefined, query: undefined, limit: 5,
     });
   });
   test("add_to_cart defaults the quantity to 1", async () => {

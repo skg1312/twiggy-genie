@@ -214,6 +214,8 @@ const SearchInput = z.object({
   min_rating: z.number().min(0).max(5).nullish().describe("Minimum restaurant rating, 0 to 5."),
   max_eta_minutes: z.number().positive().max(600).nullish().describe("Maximum minutes until delivery (prep + travel)."),
   min_spice: z.number().int().min(0).max(5).nullish().describe("Minimum spice level, 0 to 5. Use 3 or more for 'spicy'."),
+  max_spice: z.number().int().min(0).max(5).nullish().describe("Maximum spice level, 0 to 5. Use 1 or 2 for 'mild' or 'less spicy'."),
+  restaurant: z.string().max(100).nullish().describe("Text in the RESTAURANT name, e.g. 'Spice House'. Use it when the user names a restaurant."),
   query: z.string().max(100).nullish().describe("Text to find in the dish name, e.g. 'biryani'."),
   limit: z.number().int().min(1).max(25).nullish().describe("How many restaurants to return (default 10)."),
 });
@@ -291,7 +293,8 @@ export const TOOLS: ToolDef[] = [
       const filters: SearchFilters = {
         cuisine: i.cuisine ?? undefined, vegOnly: i.veg_only ?? undefined, maxPrice: i.max_price ?? undefined,
         minRating: i.min_rating ?? undefined, maxEtaMinutes: i.max_eta_minutes ?? undefined,
-        minSpice: i.min_spice ?? undefined, query: i.query ?? undefined, limit: i.limit ?? undefined,
+        minSpice: i.min_spice ?? undefined, maxSpice: i.max_spice ?? undefined, restaurant: i.restaurant ?? undefined,
+        query: i.query ?? undefined, limit: i.limit ?? undefined,
       };
       const res = await s.searchRestaurants(shopper, filters);
       const message = res.total_matching_restaurants === 0

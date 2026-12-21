@@ -141,7 +141,34 @@ describe("search: rules", () => {
     }
   });
 });
-
+describe("search: spice ceiling and restaurant name (what 'less spicy' and 'order from X' need)", () => {
+    test("max_spice only returns dishes at or below that spice level", () => {
+      const res = searchCatalog(rows, shopper("Bengaluru", "veg"), { maxSpice: 2, limit: SEARCH_LIMIT_MAX });
+      assert.ok(res.restaurants.length > 0);
+      for (const h of res.restaurants) for (const d of h.matching_dishes) assert.ok(d.spice_level <= 2, d.id);
+    });
+    test("min_spice and max_spice together make a band", () => {
+      const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { minSpice: 2, maxSpice: 3, limit: SEARCH_LIMIT_MAX });
+      for (const h of res.restaurants) for (const d of h.matching_dishes) assert.ok(d.spice_level >= 2 && d.spice_level <= 3, d.id);
+    });
+    test("restaurant filter matches part of the name, case-insensitively, inside the user's city", () => {
+      const sample = ds.restaurants.find((r) => r.city === "Bengaluru" && r.is_open)!;
+      const word = sample.name.split(" ")[0]!.toUpperCase();
+      const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { restaurant: word, limit: SEARCH_LIMIT_MAX });
+      assert.ok(res.restaurants.length > 0);
+      for (const h of res.restaurants) assert.ok(h.name.toUpperCase().includes(word), h.name);
+    });
+    test("a restaurant that does not exist in the user's city finds nothing (intent 6: 'Spice House 7')", () => {
+      assert.equal(searchCatalog(rows, shopper("Bengaluru", "nonveg", ["peanut"]), { restaurant: "Spice House 7" }).total_matching_restaurants, 0);
+    });
+    test("the new filters never weaken the safety rules", () => {
+      const user = shopper("Bengaluru", "veg", ["dairy"]);
+      const res = searchCatalog(rows, user, { maxSpice: 5, restaurant: "a", limit: SEARCH_LIMIT_MAX });
+      for (const h of res.restaurants) for (const d of h.matching_dishes) {
+        assert.deepEqual(checkDish(user, dishById.get(d.id)!), { ok: true }, d.id);
+      }
+    });
+  });
 describe("menus", () => {
   const menuOf = (rid: string, user: ShopperContext) => {
     const r = restaurantById.get(rid)!;

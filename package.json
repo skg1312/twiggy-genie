@@ -19,10 +19,17 @@
         "demo": "tsx --env-file-if-exists=.env scripts/demo.ts",
         "demo:cart": "tsx --env-file-if-exists=.env scripts/demo-cart.ts",
         "demo:orders": "tsx --env-file-if-exists=.env scripts/demo-orders.ts",
+        "gemini:models": "tsx --env-file-if-exists=.env scripts/gemini-models.ts",
+        "gemini:bench": "tsx --env-file-if-exists=.env scripts/gemini-bench.ts",
+        "genie": "tsx --env-file-if-exists=.env scripts/genie-cli.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
+        "@ai-sdk/google": "^4.0.147",
+        "@ai-sdk/mcp": "^2.0.120",
+        "@ai-sdk/react": "^4.0.212",
         "@modelcontextprotocol/server": "^2.6.0",
+        "ai": "^7.1.16",
         "mcp-handler": "^2.6.0",
         "next": "^16.5.3",
         "pg": "^8.13.0",
