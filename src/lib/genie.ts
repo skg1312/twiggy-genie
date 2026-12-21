@@ -11,7 +11,9 @@ import { google } from "@ai-sdk/google";
 import { createMCPClient } from "@ai-sdk/mcp";
 import { generateText, isStepCount, type ModelMessage } from "ai";
 import { query } from "./db";
-import { buildGenieInstructions, genieModelNames } from "./genie-prompt";
+import { loadCartRows } from "./cart-db";
+import { cartHash } from "./guardrails";
+import { buildGenieInstructions, genieModelNames, type GenieState } from "./genie-prompt";
 import { isTransientModelError, mustWaitForUser, toolErrorCode, USER_CONFIRMATION_MESSAGE } from "./genie-gate";
 import type { User } from "./users";
 
@@ -24,6 +26,8 @@ export interface ToolTraceEntry {
 }
 
 export interface GenieSession {
+  /** "Now" in the database when the turn started. Previews created after this are unseen by the user. */
+  turnStartedAt: Date;
   tools: Record<string, unknown>;
   trace: ToolTraceEntry[];
   /** How many tool calls actually reached the server (blocked ones do not count). */
@@ -91,7 +95,38 @@ export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string;
     throw e;
   }
 
-  return { tools, trace, executedCalls: () => executed, close: () => client.close() };
+  return { turnStartedAt, tools, trace, executedCalls: () => executed, close: () => client.close() };
+}
+
+/**
+ * What the server knows right now, given to the model every turn: the cart, and a preview the
+ * user saw in an EARLIER turn that still matches the cart. So the agent never has to remember
+ * a confirmation id: it is told which one to use.
+ */
+export async function loadGenieState(userId: string, turnStartedAt: Date): Promise<GenieState> {
+  const rows = await loadCartRows(userId);
+  if (rows.length === 0) return { cart: null, pendingPreview: null };
+
+  const total = rows.reduce((sum, r) => sum + r.price * r.quantity, 0);
+  const cart = {
+    lines: rows.map((r) => `${r.name} x${r.quantity} (Rs ${r.price} each, from ${r.restaurant_name})`),
+    total,
+  };
+
+  const hash = cartHash(rows[0]!.restaurant_id, rows.map((r) => ({ dishId: r.dish_id, quantity: r.quantity, unitPrice: r.price })));
+  const found = await query<{ id: string; total: number | string; requires_high_value_ack: boolean }>(
+    `SELECT id, total, requires_high_value_ack FROM order_confirmations
+      WHERE user_id = $1 AND used_at IS NULL AND expires_at > now() AND created_at < $2 AND cart_hash = $3
+      ORDER BY created_at DESC LIMIT 1`,
+    [userId, turnStartedAt, hash]);
+
+  const hit = found[0];
+  return {
+    cart,
+    pendingPreview: hit
+      ? { confirmationId: hit.id, total: Number(hit.total), requiresHighValueAck: hit.requires_high_value_ack === true }
+      : null,
+  };
 }
 
 export interface GenieTurnResult {
@@ -117,9 +152,11 @@ export async function runGenieTurn(args: {
   const names = genieModelNames();
   const session = await openGenieSession({ mcpUrl: args.mcpUrl, mcpToken: args.mcpToken, userId: args.user.id });
   try {
+    const state = await loadGenieState(args.user.id, session.turnStartedAt);
+    const instructions = buildGenieInstructions(args.user, state);
     const attempt = (modelId: string) => generateText({
       model: google(modelId),
-      instructions: buildGenieInstructions(args.user),
+      instructions,
       messages: args.messages,
       tools: session.tools as any,
       stopWhen: isStepCount(args.maxSteps ?? 10),
@@ -140,10 +177,11 @@ export async function runGenieTurn(args: {
       }
     }
 
-    const response = await result.response;
     return {
       text: result.text,
-      newMessages: response.messages as ModelMessage[],
+      // ALL messages this turn produced (tool calls and results of every step), not just the last
+      // step's: in AI SDK 7, result.response is final-step only.
+      newMessages: result.responseMessages as ModelMessage[],
       trace: session.trace,
       modelUsed,
       steps: result.steps?.length ?? 1,

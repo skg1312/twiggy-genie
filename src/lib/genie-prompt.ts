@@ -34,8 +34,41 @@ const DIET_WORDS: Record<User["diet"], string> = {
   nonveg: "non-vegetarian (eats everything)",
 };
 
+/**
+ * What the SERVER knows right now: the cart and any preview the user has already seen.
+ * Read from the database every turn, so the agent never depends on remembering a confirmation id.
+ */
+export interface GenieState {
+  cart: { lines: string[]; total: number } | null;
+  pendingPreview: { confirmationId: string; total: number; requiresHighValueAck: boolean } | null;
+}
+
+const CONFIRMATION_ID = /^cnf_[A-Za-z0-9_-]{10,80}$/;
+
+export function renderState(state: GenieState): string {
+  const cart = state.cart && state.cart.lines.length > 0
+    ? `${state.cart.lines.map((l) => cleanForPrompt(l, 140)).join("; ")}. Total Rs ${state.cart.total}`
+    : "empty";
+
+  // An id that does not look exactly like one of ours is never shown to the model.
+  const p = state.pendingPreview && CONFIRMATION_ID.test(state.pendingPreview.confirmationId) ? state.pendingPreview : null;
+  const pending = p
+    ? `PENDING PREVIEW, already shown to the user in an earlier turn and not yet answered: confirmation_id ${p.confirmationId} (total Rs ${p.total}` +
+      `${p.requiresHighValueAck ? `, above Rs ${HIGH_VALUE_THRESHOLD}: it also needs the user to confirm that total and acknowledge_high_value=true` : ""}). ` +
+      "If the user's message clearly agrees to it, call place_order with EXACTLY this confirmation_id and do NOT call preview_order again. " +
+      "If they change something or ask a question, answer or edit first, and preview again before ordering."
+    : "No pending preview. Before any order you must call preview_order, show it, and wait for the user's reply.";
+
+  return `
+
+CURRENT STATE (read from the server just now; trust it over your memory of the conversation)
+- Cart: ${cart}
+- ${pending}`;
+}
+
 export function buildGenieInstructions(
   user: Pick<User, "name" | "diet" | "allergens" | "city" | "address_text" | "default_budget">,
+  state?: GenieState,
 ): string {
   const allergens = user.allergens.length > 0 ? user.allergens.map((a) => cleanForPrompt(a, 20)).join(", ") : "none";
   const where = user.address_text ? cleanForPrompt(user.address_text, 120) : `the centre of ${cleanForPrompt(user.city, 40)} (no saved address)`;
@@ -64,7 +97,8 @@ HOW YOU WORK
 
 STYLE
 - Short replies. Money as "Rs 250" or the rupee sign. ETA in minutes. At most three options, as a short list with dish, restaurant, price, spice, ETA.
-- Do not show internal ids or narrate tool calls. Do not use tables or headings.
+- Do not show internal ids or narrate tool calls. Plain text only: no tables, headings or bold.
 - If the user writes in Hinglish (Hindi in Latin letters), reply in natural Hinglish. Keep dish names, prices and numbers exact.
-- After placing an order, give the status, ETA and delivery address, and say it can be cancelled until the rider picks it up.`;
+- After placing an order, give the status, ETA and delivery address, and say it can be cancelled until the rider picks it up.`
+    + (state ? renderState(state) : "");
 }
