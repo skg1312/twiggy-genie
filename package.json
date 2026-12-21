@@ -10,7 +10,9 @@
         "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
         "db:seed:dry": "tsx scripts/seed.ts --dry-run",
         "db:check": "tsx --env-file-if-exists=.env scripts/check-db.ts",
+        "demo": "tsx --env-file-if-exists=.env scripts/demo.ts",
         "demo:cart": "tsx --env-file-if-exists=.env scripts/demo-cart.ts",
+        "demo:orders": "tsx --env-file-if-exists=.env scripts/demo-orders.ts",
         "typecheck": "tsc --noEmit"
       },
     "dependencies": {

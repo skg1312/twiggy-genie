@@ -3,6 +3,7 @@
  * never from a request parameter, so one user can never see or change another's cart.
  */
 import { query, withTransaction } from "./db";
+import type { PoolClient } from "pg";
 import {
   buildCartView, planCartChange,
   type CartDish, type CartError, type CartRow, type CartView,
@@ -26,19 +27,22 @@ export function mapCartRow(r: Raw): CartRow {
   };
 }
 
-export async function loadCartRows(userId: string): Promise<CartRow[]> {
-  const rows = await query(
-    `SELECT ci.dish_id, ci.quantity, d.name, d.price, d.veg_type, d.jain_friendly, d.spice_level,
+const CART_ROWS_SQL = `SELECT ci.dish_id, ci.quantity, d.name, d.price, d.veg_type, d.jain_friendly, d.spice_level,
             d.allergens, d.prep_minutes,
             r.id AS restaurant_id, r.name AS restaurant_name, r.city AS restaurant_city,
             r.is_open, r.lat AS r_lat, r.lng AS r_lng
        FROM cart_items ci
        JOIN dishes d      ON d.id = ci.dish_id
        JOIN restaurants r ON r.id = d.restaurant_id
-      WHERE ci.user_id = $1`,
-    [userId],
-  );
-  return rows.map(mapCartRow);
+      WHERE ci.user_id = $1`;
+
+export async function loadCartRows(userId: string): Promise<CartRow[]> {
+  return (await query(CART_ROWS_SQL, [userId])).map(mapCartRow);
+}
+
+/** The same query inside an already-open transaction (place_order needs this). */
+export async function loadCartRowsTx(client: PoolClient, userId: string): Promise<CartRow[]> {
+  return (await client.query(CART_ROWS_SQL, [userId])).rows.map(mapCartRow);
 }
 
 export async function getCart(user: User, shopper: ShopperContext): Promise<CartView> {
