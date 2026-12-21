@@ -141,6 +141,7 @@ describe("search: rules", () => {
     }
   });
 });
+
 describe("search: spice ceiling and restaurant name (what 'less spicy' and 'order from X' need)", () => {
     test("max_spice only returns dishes at or below that spice level", () => {
       const res = searchCatalog(rows, shopper("Bengaluru", "veg"), { maxSpice: 2, limit: SEARCH_LIMIT_MAX });
@@ -169,6 +170,29 @@ describe("search: spice ceiling and restaurant name (what 'less spicy' and 'orde
       }
     });
   });
+
+  describe("search: counting what the profile hid (so the agent can explain truthfully)", () => {
+    test("prawn dishes exist but are hidden for a shellfish-allergic user: zero results, a positive hidden count", () => {
+      const res = searchCatalog(rows, shopper("Chennai", "nonveg", ["shellfish"]), { query: "prawn" });
+      assert.equal(res.total_matching_restaurants, 0);
+      assert.ok(res.hidden_by_profile > 0);
+    });
+    test("the same search for a user without the allergy finds them and hides nothing", () => {
+      const res = searchCatalog(rows, shopper("Chennai", "nonveg", []), { query: "prawn" });
+      assert.ok(res.total_matching_restaurants > 0);
+      assert.equal(res.hidden_by_profile, 0);
+    });
+    test("dishes excluded by OTHER filters are not counted as hidden by the profile", () => {
+      const res = searchCatalog(rows, shopper("Chennai", "nonveg", ["shellfish"]), { query: "prawn", maxPrice: 1 });
+      assert.equal(res.hidden_by_profile, 0);
+    });
+    test("nothing matches at all: both numbers are zero", () => {
+      const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { query: "zzzz-no-such-dish" });
+      assert.deepEqual([res.total_matching_restaurants, res.hidden_by_profile], [0, 0]);
+    });
+  });
+
+  
 describe("menus", () => {
   const menuOf = (rid: string, user: ShopperContext) => {
     const r = restaurantById.get(rid)!;

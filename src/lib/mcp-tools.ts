@@ -297,11 +297,19 @@ export const TOOLS: ToolDef[] = [
         query: i.query ?? undefined, limit: i.limit ?? undefined,
       };
       const res = await s.searchRestaurants(shopper, filters);
-      const message = res.total_matching_restaurants === 0
-        ? `No open restaurant in ${shopper.city} has a dish that is safe for this user and matches those filters. ` +
-          `Tell the user plainly, and offer to relax a filter (price, spice, delivery time or cuisine). Do not invent dishes.`
-        : `${res.total_matching_restaurants} restaurant(s) match in ${shopper.city}; showing ${res.restaurants.length}. ` +
+      let message: string;
+      if (res.total_matching_restaurants > 0) {
+        message = `${res.total_matching_restaurants} restaurant(s) match in ${shopper.city}; showing ${res.restaurants.length}. ` +
           `Every dish listed is already safe for this user's diet and allergens.`;
+      } else if (res.hidden_by_profile > 0) {
+        message = `${res.hidden_by_profile} dish(es) match this search but are hidden because they conflict with the user's diet or allergens. ` +
+          `Tell the user that plainly. To suggest alternatives, first call search_restaurants again with broader filters (for example without ` +
+          `the dish name) and offer ONLY what it returns, in the same turn, without asking permission first. Never suggest a dish you have not found.`;
+      } else {
+        message = `No open restaurant in ${shopper.city} has a dish that matches those filters. Tell the user plainly. ` +
+          `To suggest alternatives, call search_restaurants again with fewer filters in the same turn, without asking permission first, ` +
+          `and offer ONLY what it returns. Never invent dishes or restaurants.`;
+      }
       return { ok: true, data: { city: shopper.city, total_matching_restaurants: res.total_matching_restaurants, restaurants: res.restaurants, message } };
     },
   }),

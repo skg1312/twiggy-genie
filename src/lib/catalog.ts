@@ -58,9 +58,11 @@ export interface RestaurantHit {
 }
 
 export interface SearchResponse {
-  total_matching_restaurants: number;
-  restaurants: RestaurantHit[];
-}
+    total_matching_restaurants: number;
+    restaurants: RestaurantHit[];
+    /** Dishes that matched every filter but were hidden because they conflict with the user's diet or allergens. */
+    hidden_by_profile: number;
+  }
 
 export const SEARCH_LIMIT_DEFAULT = 10;
 export const SEARCH_LIMIT_MAX = 25;
@@ -96,67 +98,69 @@ const cuisineMatches = (restaurantCuisine: string, wanted: string) => {
 // ------------------------------------------------------------------ search
 
 export function searchCatalog(rows: CatalogRow[], user: ShopperContext, filters: SearchFilters = {}): SearchResponse {
-  const f = normalizeFilters(filters);
-  const groups = new Map<string, { hit: RestaurantHit; dishes: DishView[] }>();
-
-  for (const r of rows) {
-    if (!r.is_open) continue;                                   // closed restaurants never appear
-    if (r.city !== user.city) continue;                         // search is for the user's city
-    if (f.cuisine && !cuisineMatches(r.cuisine, f.cuisine)) continue;
-    if (f.minRating !== undefined && r.restaurant_rating < f.minRating) continue;
-    if (f.vegOnly && r.veg_type !== "veg") continue;
-    if (f.maxPrice !== undefined && r.price > f.maxPrice) continue;
-    if (f.minSpice !== undefined && r.spice_level < f.minSpice) continue;
-    if (f.maxSpice !== undefined && r.spice_level > f.maxSpice) continue;
-    if (f.restaurant && !r.restaurant_name.toLowerCase().includes(f.restaurant)) continue;
-    if (f.query && !r.dish_name.toLowerCase().includes(f.query)) continue;
-
-    // The safety gate: diet + allergens. Unsafe dishes are dropped silently from results.
-    const safe = checkDish(user, {
-      id: r.dish_id, name: r.dish_name, veg_type: r.veg_type,
-      jain_friendly: r.jain_friendly, allergens: r.allergens,
-    });
-    if (!safe.ok) continue;
-
-    const km = haversineKm(user, { lat: r.r_lat, lng: r.r_lng });
-    const eta = etaMinutes(r.prep_minutes, km);
-    if (f.maxEtaMinutes !== undefined && eta > f.maxEtaMinutes) continue;
-
-    let g = groups.get(r.restaurant_id);
-    if (!g) {
-      g = {
-        dishes: [],
-        hit: {
-          id: r.restaurant_id, name: r.restaurant_name, cuisine: r.cuisine,
-          rating: r.restaurant_rating, price_band: r.price_band, description: r.description_safe,
-          distance_km: round1(km), travel_minutes: travelMinutes(km),
-          eta_minutes: eta, matching_dish_count: 0, matching_dishes: [],
-        },
-      };
-      groups.set(r.restaurant_id, g);
+    const f = normalizeFilters(filters);
+    const groups = new Map<string, { hit: RestaurantHit; dishes: DishView[] }>();
+    let hiddenByProfile = 0;
+  
+    for (const r of rows) {
+      if (!r.is_open) continue;                                   // closed restaurants never appear
+      if (r.city !== user.city) continue;                         // search is for the user's city
+      if (f.cuisine && !cuisineMatches(r.cuisine, f.cuisine)) continue;
+      if (f.minRating !== undefined && r.restaurant_rating < f.minRating) continue;
+      if (f.vegOnly && r.veg_type !== "veg") continue;
+      if (f.maxPrice !== undefined && r.price > f.maxPrice) continue;
+      if (f.minSpice !== undefined && r.spice_level < f.minSpice) continue;
+      if (f.maxSpice !== undefined && r.spice_level > f.maxSpice) continue;
+      if (f.restaurant && !r.restaurant_name.toLowerCase().includes(f.restaurant)) continue;
+      if (f.query && !r.dish_name.toLowerCase().includes(f.query)) continue;
+  
+      const km = haversineKm(user, { lat: r.r_lat, lng: r.r_lng });
+      const eta = etaMinutes(r.prep_minutes, km);
+      if (f.maxEtaMinutes !== undefined && eta > f.maxEtaMinutes) continue;
+  
+      // The safety gate: diet + allergens. Unsafe dishes are never returned; we only COUNT them,
+      // so the agent can truthfully say "dishes like that exist but are not safe for you".
+      const safe = checkDish(user, {
+        id: r.dish_id, name: r.dish_name, veg_type: r.veg_type,
+        jain_friendly: r.jain_friendly, allergens: r.allergens,
+      });
+      if (!safe.ok) { hiddenByProfile++; continue; }
+  
+      let g = groups.get(r.restaurant_id);
+      if (!g) {
+        g = {
+          dishes: [],
+          hit: {
+            id: r.restaurant_id, name: r.restaurant_name, cuisine: r.cuisine,
+            rating: r.restaurant_rating, price_band: r.price_band, description: r.description_safe,
+            distance_km: round1(km), travel_minutes: travelMinutes(km),
+            eta_minutes: eta, matching_dish_count: 0, matching_dishes: [],
+          },
+        };
+        groups.set(r.restaurant_id, g);
+      }
+      g.dishes.push({
+        id: r.dish_id, name: r.dish_name, veg_type: r.veg_type, jain_friendly: r.jain_friendly,
+        spice_level: r.spice_level, allergens: r.allergens, price: r.price,
+        prep_minutes: r.prep_minutes, rating: r.dish_rating, eta_minutes: eta,
+      });
     }
-    g.dishes.push({
-      id: r.dish_id, name: r.dish_name, veg_type: r.veg_type, jain_friendly: r.jain_friendly,
-      spice_level: r.spice_level, allergens: r.allergens, price: r.price,
-      prep_minutes: r.prep_minutes, rating: r.dish_rating, eta_minutes: eta,
+  
+    const hits: RestaurantHit[] = [...groups.values()].map(({ hit, dishes }) => {
+      dishes.sort((a, b) => b.rating - a.rating || a.price - b.price || a.id.localeCompare(b.id));
+      const shown = dishes.slice(0, DISHES_PER_RESTAURANT);
+      return {
+        ...hit,
+        // Computed from the dishes we actually show, so the number never contradicts them.
+        eta_minutes: Math.min(...shown.map((d) => d.eta_minutes)),
+        matching_dish_count: dishes.length,
+        matching_dishes: shown,
+      };
     });
+    hits.sort((a, b) => b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.id.localeCompare(b.id));
+  
+    return { total_matching_restaurants: hits.length, restaurants: hits.slice(0, f.limit), hidden_by_profile: hiddenByProfile };
   }
-
-  const hits: RestaurantHit[] = [...groups.values()].map(({ hit, dishes }) => {
-    dishes.sort((a, b) => b.rating - a.rating || a.price - b.price || a.id.localeCompare(b.id));
-    const shown = dishes.slice(0, DISHES_PER_RESTAURANT);
-    return {
-      ...hit,
-      // Computed from the dishes we actually show, so the number never contradicts them.
-      eta_minutes: Math.min(...shown.map((d) => d.eta_minutes)),
-      matching_dish_count: dishes.length,
-      matching_dishes: shown,
-    };
-  });
-  hits.sort((a, b) => b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.id.localeCompare(b.id));
-
-  return { total_matching_restaurants: hits.length, restaurants: hits.slice(0, f.limit) };
-}
 
 // ------------------------------------------------------------------ menus
 

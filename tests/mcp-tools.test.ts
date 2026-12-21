@@ -331,3 +331,30 @@ describe("how tool arguments reach the services", () => {
     }
   });
 });
+
+describe("search messages tell the agent what to do when nothing is found", () => {
+    const messageFor = async (res: { total: number; hidden: number }) => {
+      const tool = TOOLS.find((t) => t.name === "search_restaurants")!;
+      const services = { searchRestaurants: async () => ({ total_matching_restaurants: res.total, restaurants: [], hidden_by_profile: res.hidden }) } as unknown as Services;
+      const out: any = await tool.run(services, { user: USER, shopper: SHOPPER }, {});
+      return out.data.message as string;
+    };
+    test("hidden by the profile: say so, then search again and offer only what is found, without asking permission", async () => {
+      const m = await messageFor({ total: 0, hidden: 3 });
+      assert.match(m, /3 dish\(es\) match this search but are hidden/);
+      assert.match(m, /conflict with the user's diet or allergens/);
+      assert.match(m, /without asking permission/);
+      assert.match(m, /ONLY what it returns/);
+    });
+    test("nothing matches at all: search again with fewer filters in the same turn", async () => {
+      const m = await messageFor({ total: 0, hidden: 0 });
+      assert.match(m, /fewer filters in the same turn/);
+      assert.match(m, /Never invent/);
+    });
+    test("when there are results the message stays reassuring", async () => {
+      const tool = TOOLS.find((t) => t.name === "search_restaurants")!;
+      const services = { searchRestaurants: async () => ({ total_matching_restaurants: 2, restaurants: [], hidden_by_profile: 0 }) } as unknown as Services;
+      const out: any = await tool.run(services, { user: USER, shopper: SHOPPER }, {});
+      assert.match(out.data.message, /already safe for this user/);
+    });
+  });
