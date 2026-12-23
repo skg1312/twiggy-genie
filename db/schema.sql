@@ -161,3 +161,22 @@ CREATE TABLE IF NOT EXISTS conversations (
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_user ON conversations (user_id);
+
+-- ---------------------------------------------------------------- admin console
+
+-- Admin status can only be granted by running scripts/admin-grant.ts with database access.
+-- No web page, no API and no setting can set it.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
+
+-- Everything an admin does or looks at that is private, with who and when. Kept even if the admin is deleted.
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id           bigserial PRIMARY KEY,
+  admin_id     uuid REFERENCES users(id) ON DELETE SET NULL,
+  admin_email  text,
+  action       text NOT NULL,
+  target_type  text,
+  target_id    text,
+  detail       jsonb,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit (created_at DESC);

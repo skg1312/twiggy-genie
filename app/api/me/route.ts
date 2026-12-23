@@ -1,6 +1,7 @@
 /** GET /api/me : the signed-in user.   PUT /api/me : replace their profile (diet, allergens, city, address, budget). */
 import { getSessionUser, json, readJsonBody, rejectCrossSite } from "../../../src/lib/auth";
 import { parseProfile } from "../../../src/lib/profile";
+import { isAdmin } from "../../../src/lib/admin";
 import { listCities, updateProfile } from "../../../src/lib/users";
 
 export const runtime = "nodejs";
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
   const user = await getSessionUser(req);
-  return user ? json({ user }) : json({ error: "unauthenticated" }, 401);
+  return user ? json({ user, is_admin: await isAdmin(user.id) }) : json({ error: "unauthenticated" }, 401);
 }
 
 export async function PUT(req: Request): Promise<Response> {

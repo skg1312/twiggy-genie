@@ -48,3 +48,10 @@ export async function resetConversation(userId: string): Promise<void> {
     "UPDATE conversations SET model_messages = '[]'::jsonb, ui_turns = '[]'::jsonb, busy_until = NULL, updated_at = now() WHERE user_id = $1",
     [userId]);
 }
+
+/** Reads a conversation WITHOUT creating one (the admin view must not change anything). */
+export async function peekConversation(userId: string): Promise<{ uiTurns: UiTurn[]; updatedAt: string | null }> {
+  const rows = await query<{ ui_turns: unknown; updated_at: Date }>("SELECT ui_turns, updated_at FROM conversations WHERE user_id = $1", [userId]);
+  const r = rows[0];
+  return { uiTurns: r ? asArray<UiTurn>(r.ui_turns) : [], updatedAt: r ? new Date(r.updated_at).toISOString() : null };
+}

@@ -500,6 +500,10 @@ async function main() {
     await commandStep(`Black-box account smoke test${IS_LOCAL ? " (local: shares one IP key, run at most 3 times per 15 min)" : ""}`, `npm run smoke:auth -- ${BASE}`, 300_000, (out) => judgeSmoke(out));
   } else steps.push(skipped("Black-box account smoke test", "--skip-auth"));
 
+  if (!opt["skip-auth"]) {
+    await commandStep("Black-box admin console test (who may enter, audit log, no secrets)", `npm run smoke:admin -- ${BASE}`, 300_000, (out) => judgeSmoke(out));
+  } else steps.push(skipped("Black-box admin console test", "--skip-auth"));
+
   if (!opt["skip-genie"] && !opt["skip-auth"]) {
     await commandStep("Black-box chat smoke test (streaming, history, ordering through the web chat)", `npm run smoke:chat -- ${BASE}`, 420_000, (out) => judgeSmoke(out));
   }

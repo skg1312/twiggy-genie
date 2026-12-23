@@ -6,7 +6,7 @@ import { api } from "./api";
 import { useUser } from "./useUser";
 
 export function SiteNav() {
-  const { user, loading } = useUser();
+  const { user, loading, isAdmin } = useUser();
   const path = usePathname();
 
   async function signOut() {
@@ -24,6 +24,7 @@ export function SiteNav() {
           <>
             <Link href="/chat" aria-current={current("/chat")}>Chat</Link>
             <Link href="/profile" aria-current={current("/profile")}>Profile</Link>
+            {isAdmin && <Link href="/admin" aria-current={current("/admin")}>Admin</Link>}
             <button type="button" onClick={signOut}>Sign out</button>
           </>
         ) : (

@@ -56,6 +56,11 @@ async function insertUser(
   return rows[0]!;
 }
 
+export async function findUserById(userId: string): Promise<User | null> {
+  const rows = await query<User>(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1`, [userId]);
+  return rows[0] ?? null;
+}
+
 export async function deleteUser(userId: string): Promise<void> {
   // tokens, cart, confirmations and orders are removed by ON DELETE CASCADE
   await query("DELETE FROM users WHERE id = $1", [userId]);

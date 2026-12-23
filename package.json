@@ -28,6 +28,10 @@
         "eval": "tsx --env-file-if-exists=.env scripts/eval.ts",
         "db:demo-users": "tsx --env-file-if-exists=.env scripts/demo-users.ts",
         "quota:check": "tsx --env-file-if-exists=.env scripts/quota-check.ts",
+        "admin:grant": "tsx --env-file-if-exists=.env scripts/admin-grant.ts grant",
+        "admin:revoke": "tsx --env-file-if-exists=.env scripts/admin-grant.ts revoke",
+        "admin:list": "tsx --env-file-if-exists=.env scripts/admin-grant.ts list",
+        "smoke:admin": "tsx --env-file-if-exists=.env scripts/admin-smoke.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

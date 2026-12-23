@@ -61,6 +61,17 @@ curl -s -X POST https://twiggy-genie-ruddy.vercel.app/api/eval/token -H 'content
 | Bonus: time-of-day suggestions | Done | Genie knows the meal time in India and tailors its follow-up question. |
 | Bonus: voice, group orders | **Not done** | |
 
+## Admin console
+
+`/admin` shows how the app is being used and lets an admin look after it: an overview, a searchable list of people, each person's orders, cart and chat, every order with its live status, and three actions (cancel an order, sign a person out everywhere, clear a chat).
+
+- **Nobody becomes an admin through the website.** There is no sign-up path, setting or API for it. It is granted only by running a command on a computer with database access: `npm run admin:grant -- you@example.com` (sign up first). `npm run admin:revoke -- you@example.com` takes it away and `npm run admin:list` shows who has it.
+- **Every request is checked against the database**, so removing the role takes effect immediately.
+- **No secrets are ever returned**: password hashes and token hashes are not in any admin response.
+- **Chats are private, so looking is logged.** Opening a person's page and every action are written to an audit log that the Overview tab shows.
+- **What it deliberately cannot do:** delete users, change passwords, edit menus, or sign in as someone else.
+- If you run this app for real people, tell them admins can see their orders and chats. The demo accounts hold nothing personal.
+
 ## Evaluation results
 
 Run with `npm run eval`. It sends the sample intents from `data/intents.json` to the real agent, judges each against that intent's own `expect` block, and checks the database itself (what is really in the cart and in orders) for rule breaks, instead of trusting what the agent says.
@@ -98,9 +109,10 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 409 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm test` | 423 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
 | `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 23 scripted conversations judged against the database. |
 | `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
+| `npm run smoke:admin -- <url>` | The admin console as an outsider, an ordinary user and an admin; creates and deletes its own accounts. |
 | `npm run eval` | The official evaluation above. It saves progress after every intent; if the model's free-tier quota runs out, continue later with `npm run eval -- --resume`. |
 
 ## Project layout

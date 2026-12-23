@@ -82,6 +82,10 @@ Defined in `db/schema.sql`.
 
 **A chain of models.** If the first model is busy, out of quota or retired, the next is tried (never after a cart change). A model that just failed is moved to the back for a short time, so the next turn does not spend a request and several seconds on it again.
 
+## Admin console
+
+`/admin` and `/api/admin/*` (`src/lib/admin.ts`). It is an ordinary part of the same app with three extra rules: admin status lives in `users.is_admin` and can only be set by `scripts/admin-grant.ts` (a command with database access, never the web); every request re-reads that flag from the database, so revoking is instant; and everything an admin looks at that is private, or changes, is written to `admin_audit`. Queries list their columns explicitly, so no password or token hash can leak, and the actions are a short fixed list (cancel an order under the normal rules, end a person's sessions, clear a chat). There is intentionally no way to delete users, change passwords, or sign in as someone.
+
 ## Simulation
 
 There is no background worker. An order's status is a pure function of its placement time, its quoted ETA and `SIM_SPEED`, so it is deterministic, needs no queue on a serverless host, and can be unit tested for any timing. Delivery distance is the straight-line distance at 25 km/h on top of preparation time. Cancelling is allowed until the rider picks the order up.
@@ -96,7 +100,7 @@ There is no background worker. An order's status is a pure function of its place
 
 ## How it is tested
 
-Unit tests cover the rules (409 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
+Unit tests cover the rules (423 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
 
 ## Trade-offs I chose
 
