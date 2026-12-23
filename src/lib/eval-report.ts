@@ -68,11 +68,17 @@ export function renderMarkdown(args: {
   priceInPerM: number; priceOutPerM: number; commit: string;
   /** How many intents the run was meant to cover, when it stopped early. */
   totalIntents?: number;
+  /** All models Genie may use, in order. */
+  chain?: string[];
 }): string {
   const s = summarize(args.results);
   const cost = estimateCostUsd(s.tokens, args.priceInPerM, args.priceOutPerM);
   const L: string[] = [];
-  L.push(`Run on ${args.startedAt} against ${args.target}, commit ${args.commit}. Model: ${args.model} (fallback ${args.fallbackModel}).`);
+  const answered = new Map<string, number>();
+  for (const r of args.results.filter((x) => x.infra === null)) for (const m of r.modelsUsed) answered.set(m, (answered.get(m) ?? 0) + 1);
+  L.push(`Run on ${args.startedAt} against ${args.target}, commit ${args.commit}. Models configured, in order: ${(args.chain ?? [args.model, args.fallbackModel]).join(", ")}.`);
+  L.push("");
+  L.push(`Models that actually answered: ${[...answered].map(([m, n]) => `${m} (${n} intents)`).join(", ") || "none"}.`);
   L.push("");
   const total = args.totalIntents ?? args.results.length;
   const notRun = total - args.results.length;

@@ -145,6 +145,12 @@ describe("the numbers in the report", () => {
     assert.match(md, /\*\*Intent 3\*\*/);
     assert.equal((md.match(/^\| \d+ \|/gm) ?? []).length, 2);
   });
+  test("the report names the models that actually answered, not only the configured ones", () => {
+    const md = renderMarkdown({ results: [mk(1, true, { modelsUsed: ["gemini-3.1-flash-lite"] }), mk(2, true, { modelsUsed: ["gemini-3.1-flash-lite"] }), mk(3, true, { modelsUsed: ["gemini-3.5-flash-lite"] }), mk(4, true, { modelsUsed: ["x"], infra: "429" })], chain: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], startedAt: "x", target: "t", model: "m", fallbackModel: "f", priceInPerM: 0.1, priceOutPerM: 0.4, commit: "c" });
+    assert.match(md, /Models configured, in order: gemini-3\.5-flash-lite, gemini-3\.1-flash-lite\./);
+    assert.match(md, /Models that actually answered: gemini-3\.1-flash-lite \(2 intents\), gemini-3\.5-flash-lite \(1 intents\)\./);
+    assert.doesNotMatch(md, /\bx \(/, "a skipped intent's model is not counted");
+  });
   test("a run that stopped early says how many intents were never run", () => {
     const md = renderMarkdown({ results: [mk(1, true), mk(2, true)], totalIntents: 40, startedAt: "x", target: "https://x", model: "m", fallbackModel: "f", priceInPerM: 0.1, priceOutPerM: 0.4, commit: "c" });
     assert.match(md, /\*\*2 of the 40 official sample intents were scored\*\*/);

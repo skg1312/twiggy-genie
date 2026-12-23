@@ -27,6 +27,7 @@
         "smoke:chat": "tsx scripts/chat-smoke.ts",
         "eval": "tsx --env-file-if-exists=.env scripts/eval.ts",
         "db:demo-users": "tsx --env-file-if-exists=.env scripts/demo-users.ts",
+        "quota:check": "tsx --env-file-if-exists=.env scripts/quota-check.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

@@ -9,18 +9,28 @@ import { HIGH_VALUE_THRESHOLD } from "./guardrails";
 import type { ModelMessage } from "ai";
 import type { User } from "./users";
 
-export interface GenieModelNames { primary: string; fallback: string }
+export interface GenieModelNames {
+  primary: string;
+  fallback: string;
+  /** Every model to try, in order: the primary, the fallback, then any extras. */
+  chain: string[];
+}
 
 /**
- * Chosen by benchmark (scripts/gemini-bench.ts): both got the two judgement calls right
- * (search on a clear request, ASK on a vague one) with sub-5-second latency. Overridable
- * with GENIE_MODEL / GENIE_FALLBACK_MODEL so a model change needs no code change.
+ * The primary was chosen by benchmark (scripts/gemini-bench.ts): it got both judgement calls right (search on
+ * a clear request, ASK on a vague one). The others are only used when it is busy or out of quota; the order is
+ * by free daily allowance (500 a day for the first two, only 20 a day for gemini-3-flash-preview, so it is last).
+ * The extra models are only used when those are busy or
+ * out of quota: on Google's free tier each model has its OWN daily allowance, so a longer chain means more
+ * free capacity. The safety rules are enforced in code, so they hold whichever model answers.
+ * Settings: GENIE_MODEL, GENIE_FALLBACK_MODEL, GENIE_EXTRA_MODELS (comma separated; empty turns extras off).
  */
 export function genieModelNames(env: Record<string, string | undefined> = process.env): GenieModelNames {
-  return {
-    primary: env.GENIE_MODEL?.trim() || "gemini-3.5-flash-lite",
-    fallback: env.GENIE_FALLBACK_MODEL?.trim() || "gemini-3-flash-preview",
-  };
+  const primary = env.GENIE_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const fallback = env.GENIE_FALLBACK_MODEL?.trim() || "gemini-3.1-flash-lite";
+  const extras = (env.GENIE_EXTRA_MODELS === undefined ? "gemini-3-flash-preview" : env.GENIE_EXTRA_MODELS)
+    .split(",").map((m) => m.trim()).filter(Boolean);
+  return { primary, fallback, chain: [...new Set([primary, fallback, ...extras])] };
 }
 
 /** User-controlled text goes into the prompt, so flatten it: no newlines, no formatting tricks, short. */

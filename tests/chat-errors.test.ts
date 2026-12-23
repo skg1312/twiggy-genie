@@ -5,7 +5,15 @@ import { appOrigin, friendlyChatError } from "../src/lib/chat-errors";
 describe("what the person sees when a reply fails", () => {
   test("an overloaded model gets a 'try again' message", () => {
     assert.match(friendlyChatError({ statusCode: 503, message: "high demand" }), /busy.*try again/i);
-    assert.match(friendlyChatError(new Error("You exceeded your current quota")), /busy/i);
+    assert.match(friendlyChatError(new Error("This model is currently experiencing high demand")), /busy/i);
+    assert.match(friendlyChatError(new Error("You exceeded your current quota")), /AI usage limit/i);   // a used-up allowance is a different message from "busy"
+  });
+  test("a used-up AI allowance is explained plainly, and the cart is reassured", () => {
+    const quota = { message: "Failed after 3 attempts", lastError: { message: "You exceeded your current quota", responseBody: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" } };
+    const text = friendlyChatError(quota);
+    assert.match(text, /AI usage limit/);
+    assert.match(text, /cart is unchanged/);
+    assert.doesNotMatch(text, /Generate|Failed after|FreeTier/);
   });
   test("anything else gets a calm message that says the cart is unchanged", () => {
     assert.match(friendlyChatError(new Error("connect ECONNREFUSED 10.0.0.5:5432")), /cart is unchanged/);

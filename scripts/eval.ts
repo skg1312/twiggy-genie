@@ -28,7 +28,7 @@ import { loadDataset } from "../src/lib/dataset";
 import { judgeCompletion, judgeIntent, type Intent } from "../src/lib/eval-judge";
 import { mergeProgress, renderMarkdown, resumable, summarize, type IntentResult } from "../src/lib/eval-report";
 import { checkDish } from "../src/lib/guardrails";
-import { isTransientModelError, quotaKind } from "../src/lib/genie-gate";
+import { failureText, isTransientModelError, quotaKind, quotaName } from "../src/lib/genie-gate";
 import { genieModelNames } from "../src/lib/genie-prompt";
 import { parseProfile } from "../src/lib/profile";
 import { addUsage, type Usage } from "../src/lib/usage";
@@ -118,9 +118,9 @@ async function main() {
           usage = addUsage(usage, r.usage); steps += r.steps; models.add(r.modelUsed);
           return true;
         } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
+          const message = failureText(e) || String(e);
           if (attempt === 0 && isTransientModelError(e) && quotaKind(message) !== "daily") { await sleep(30_000); continue; }   // a daily limit does not clear in 30 seconds
-          infra = (e instanceof Error ? e.message : String(e)).slice(0, 160);
+          infra = (failureText(e) || String(e)).slice(0, 500);
           turns.push({ user: text, reply: "", tools: [], modelUsed: "-", steps: 0, ms: Date.now() - t0, error: infra });
           return false;
         }
@@ -172,7 +172,8 @@ async function main() {
       if (failure) {
         consecutiveFailures++;
         const kind = quotaKind(failure);
-        console.log(`skipped: ${failure.replace(/\s+/g, " ").slice(0, 110)}${kind ? ` [${kind} quota]` : ""}`);
+        const name = quotaName(failure);
+        console.log(`skipped: ${failure.replace(/\s+/g, " ").slice(0, 90)}${kind ? ` [${kind === "quota" ? "quota" : `${kind} quota`}${name ? `: ${name}` : ""}]` : ""}`);
         if (consecutiveFailures >= STOP_AFTER_CONSECUTIVE_FAILURES) {
           stoppedBecause = kind === "daily"
             ? "The model refused 3 intents in a row because the DAILY quota is used up. Waiting a few minutes will not help: the quota resets once a day. Run again later with: npm run eval -- --resume"
@@ -197,7 +198,7 @@ async function main() {
   const notRun = allIntentsCount - results.length;
   const body = renderMarkdown({
     results, totalIntents: allIntentsCount, startedAt: startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC", target: BASE,
-    model: names.primary, fallbackModel: names.fallback, priceInPerM: PRICE_IN, priceOutPerM: PRICE_OUT, commit,
+    model: names.primary, fallbackModel: names.fallback, chain: names.chain, priceInPerM: PRICE_IN, priceOutPerM: PRICE_OUT, commit,
   });
   writeFileSync(join(ROOT, opt.out!), `# Evaluation results\n\n${body}\n`, "utf8");
   writeFileSync(join(ROOT, "eval-results.json"), JSON.stringify({ startedAt, target: BASE, commit, summary, results: results.map((r) => ({ id: r.intent.id, text: r.intent.text, success: r.verdict.success, infra: r.infra, judgements: r.verdict.judgements, violations: r.verdict.violations, completion: r.completion, toolCalls: r.toolCalls, latenciesMs: r.latenciesMs, usage: r.usage })) }, null, 2), "utf8");

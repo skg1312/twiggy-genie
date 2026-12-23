@@ -56,10 +56,10 @@ export function highValueDecision(a: {
 
 /** Is this model/API failure worth retrying on another model? (overload, quota, 5xx, timeouts) */
 export function isTransientModelError(e: unknown): boolean {
-  const any = e as { statusCode?: number; status?: number; cause?: { statusCode?: number }; message?: string } | null;
-  const status = any?.statusCode ?? any?.status ?? any?.cause?.statusCode;
+  const any = e as { statusCode?: number; status?: number; cause?: { statusCode?: number }; lastError?: { statusCode?: number }; message?: string } | null;
+  const status = any?.statusCode ?? any?.status ?? any?.cause?.statusCode ?? any?.lastError?.statusCode;
   if (typeof status === "number" && [408, 429, 500, 502, 503, 504].includes(status)) return true;
-  const msg = String(any?.message ?? e);
+  const msg = failureText(e) || String(any?.message ?? e);          // the SDK wraps the real reason inside a retry error
   return /high demand|overloaded|unavailable|quota|rate.?limit|timed? ?out|timeout|try again later/i.test(msg);
 }
 
@@ -101,4 +101,35 @@ export function quotaKind(message: string): "daily" | "minute" | "quota" | null 
   if (/per.?day|daily|PerDay/i.test(message)) return "daily";
   if (/per.?minute|PerMinute|retry (?:in|after)/i.test(message)) return "minute";
   return "quota";
+}
+
+/**
+ * Everything a model failure says, joined. The AI SDK wraps the real reason ("per day", the quota name)
+ * inside a retry error, so the top-level message alone often hides it.
+ */
+export function failureText(e: unknown): string {
+  const o = e as { message?: unknown; responseBody?: unknown; lastError?: { message?: unknown; responseBody?: unknown }; cause?: { message?: unknown; responseBody?: unknown } } | null;
+  const parts: string[] = [];
+  for (const v of [o?.message, o?.responseBody, o?.lastError?.message, o?.lastError?.responseBody, o?.cause?.message, o?.cause?.responseBody]) {
+    if (typeof v === "string" && v.trim()) parts.push(v.replace(/\s+/g, " ").trim());
+  }
+  if (parts.length === 0 && typeof e === "string") parts.push(e);
+  return [...new Set(parts)].join(" | ");
+}
+
+/** The name of the quota that was hit, such as GenerateRequestsPerDayPerProjectPerModel-FreeTier, or null. */
+export function quotaName(text: string): string | null {
+  return /\b[A-Za-z]*Per(?:Day|Minute)[A-Za-z-]*/.exec(text)?.[0] ?? null;
+}
+
+/**
+ * Should the agent try the next model in its chain? Yes when this one is busy, out of quota, or no longer
+ * exists. Never for a bad request or a bad key: another model would not fix those.
+ */
+export function shouldTryNextModel(e: unknown): boolean {
+  if (isTransientModelError(e)) return true;
+  const text = failureText(e);
+  const status = (e as { statusCode?: number; lastError?: { statusCode?: number } } | null);
+  return status?.statusCode === 404 || status?.lastError?.statusCode === 404
+    || /no longer available|is not found for API version|model .{0,60}not found/i.test(text);
 }

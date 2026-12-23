@@ -1,7 +1,10 @@
 /** What the person sees when a turn fails. Plain words; never a stack trace, a key or an internal message. */
-import { isTransientModelError } from "./genie-gate";
+import { failureText, isTransientModelError, quotaKind } from "./genie-gate";
 
 export function friendlyChatError(e: unknown): string {
+  if (quotaKind(failureText(e)) !== null) {
+    return "Genie has reached its AI usage limit for now, so it cannot answer right now. Please try again later. Your cart is unchanged.";
+  }
   return isTransientModelError(e)
     ? "Genie is busy right now. Please try again in a moment."
     : "Something went wrong on our side. Your cart is unchanged by this error. Please try again.";

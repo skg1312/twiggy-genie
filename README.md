@@ -90,7 +90,7 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 |---|---|---|
 | `DATABASE_URL` | Postgres connection | required |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini key for the chat | required for the chat |
-| `GENIE_MODEL`, `GENIE_FALLBACK_MODEL` | Models for Genie | `gemini-3.5-flash-lite`, `gemini-3-flash-preview` |
+| `GENIE_MODEL`, `GENIE_FALLBACK_MODEL`, `GENIE_EXTRA_MODELS` | Models for Genie, tried in this order when one is busy or out of quota | `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3-flash-preview` |
 | `SIM_SPEED` | Delivery simulation speed | `10` (a 30-minute delivery takes 3 minutes) |
 | `APP_URL` | Where Genie finds this app's `/mcp` | taken from the request |
 
@@ -98,7 +98,7 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 369 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm test` | 377 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
 | `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 23 scripted conversations judged against the database. |
 | `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
 | `npm run eval` | The official evaluation above. It saves progress after every intent; if the model's free-tier quota runs out, continue later with `npm run eval -- --resume`. |
@@ -121,7 +121,7 @@ tests/          Unit tests
 - Delivery is simulated (sped up by `SIM_SPEED`); there are no real payments or riders.
 - Ordering across cities is allowed with a warning, not blocked.
 - There is no Content-Security-Policy header yet; the other standard security headers are set.
-- Genie runs on Gemini's free tier, so replies can be slow or briefly unavailable when the model is busy; the agent retries on a second model.
+- Genie runs on Gemini's free tier. When the daily allowance is used up, the chat says so plainly and the MCP endpoint (which uses no AI model) keeps working. The agent retries on a second model when the first is busy.
 - An address is stored as text; delivery distance uses the city centre unless coordinates are supplied through the API.
 
 ## AI usage log

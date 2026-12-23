@@ -4,7 +4,7 @@ import { buildGenieInstructions, cleanForPrompt, dropFinalAssistantText, extract
 import { addUsage, extractUsage } from "../src/lib/usage";
 import {
   highValueDecision, HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED,
-  isTransientModelError, mustWaitForUser, quotaKind, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
+  failureText, isTransientModelError, mustWaitForUser, quotaKind, quotaName, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
 } from "../src/lib/genie-gate";
 import { HIGH_VALUE_THRESHOLD } from "../src/lib/guardrails";
 
@@ -13,12 +13,19 @@ const profile = (o: Partial<Parameters<typeof buildGenieInstructions>[0]> = {}) 
 });
 
 describe("model choice", () => {
-  test("defaults are the two models that passed the benchmark", () => {
-    assert.deepEqual(genieModelNames({}), { primary: "gemini-3.5-flash-lite", fallback: "gemini-3-flash-preview" });
+  test("defaults: the benchmarked primary, then the models in order of free daily allowance (the 20-a-day model last)", () => {
+    const n = genieModelNames({});
+    assert.deepEqual([n.primary, n.fallback], ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+    assert.deepEqual(n.chain, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview"]);
   });
   test("environment variables override them; blanks fall back to the defaults", () => {
-    assert.deepEqual(genieModelNames({ GENIE_MODEL: " my-model ", GENIE_FALLBACK_MODEL: "other" }), { primary: "my-model", fallback: "other" });
+    const n = genieModelNames({ GENIE_MODEL: " my-model ", GENIE_FALLBACK_MODEL: "other", GENIE_EXTRA_MODELS: "x, y ,," });
+    assert.deepEqual([n.primary, n.fallback, n.chain], ["my-model", "other", ["my-model", "other", "x", "y"]]);
     assert.equal(genieModelNames({ GENIE_MODEL: "   " }).primary, "gemini-3.5-flash-lite");
+  });
+  test("an empty GENIE_EXTRA_MODELS turns the extras off; the chain never repeats a model", () => {
+    assert.deepEqual(genieModelNames({ GENIE_EXTRA_MODELS: "" }).chain, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+    assert.deepEqual(genieModelNames({ GENIE_EXTRA_MODELS: "gemini-3.1-flash-lite,a,a" }).chain, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "a"]);
   });
 });
 
@@ -399,5 +406,41 @@ describe("telling a quota problem from other failures, and a daily limit from a 
   });
   test("other failures are not quota problems", () => {
     for (const m of ["503 This model is currently experiencing high demand", "fetch failed", "Invalid API key", ""]) assert.equal(quotaKind(m), null, m);
+  });
+});
+
+describe("reading the whole failure, not just the top line", () => {
+  const wrapped = {
+    message: "Failed after 3 attempts. Last error: You exceeded your current quota, please check your plan and billing details.",
+    lastError: { message: "You exceeded your current quota", responseBody: '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","quotaValue":"250"}]},{"retryDelay":"31s"}]}}' },
+  };
+  test("the hidden part of a wrapped error is found, so a daily limit is recognised as daily", () => {
+    assert.equal(quotaKind(wrapped.message), "quota");                       // the top line alone cannot tell
+    assert.equal(quotaKind(failureText(wrapped)), "daily");                  // the whole failure can
+  });
+  test("the quota's name is extracted", () => {
+    assert.equal(quotaName(failureText(wrapped)), "GenerateRequestsPerDayPerProjectPerModel-FreeTier");
+    assert.equal(quotaName("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"), "GenerateRequestsPerMinutePerProjectPerModel-FreeTier");
+    assert.equal(quotaName("fetch failed"), null);
+  });
+  test("odd inputs do not crash and give an empty or plain text", () => {
+    assert.equal(failureText(null), "");
+    assert.equal(failureText(undefined), "");
+    assert.equal(failureText("plain text"), "plain text");
+    assert.equal(failureText(new Error("boom")), "boom");
+    assert.equal(failureText({ message: 5 }), "");
+  });
+});
+
+describe("when to try the next model", () => {
+  test("busy, out of quota (even wrapped), or a retired model: yes", () => {
+    assert.equal(shouldTryNextModel({ statusCode: 503 }), true);
+    assert.equal(shouldTryNextModel(new Error("This model is currently experiencing high demand")), true);
+    assert.equal(shouldTryNextModel({ message: "Failed after 2 attempts", lastError: { message: "You exceeded your current quota", responseBody: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" } }), true);
+    assert.equal(shouldTryNextModel({ statusCode: 404 }), true);
+    assert.equal(shouldTryNextModel(new Error("This model models/gemini-2.5-flash is no longer available to new users.")), true);
+  });
+  test("a bad request, a bad key or a bug: no (another model would not fix it)", () => {
+    for (const e of [{ statusCode: 400 }, { statusCode: 401 }, { statusCode: 403 }, new TypeError("x is undefined"), null]) assert.equal(shouldTryNextModel(e), false, JSON.stringify(e));
   });
 });

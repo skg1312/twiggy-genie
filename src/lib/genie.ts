@@ -22,7 +22,7 @@ import {
 } from "./genie-prompt";
 import {
   HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED, highValueDecision,
-  isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE,
+  mustWaitForUser, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE,
 } from "./genie-gate";
 import { inventedRestaurants } from "./reply-guards";
 import { addUsage, extractUsage, type Usage } from "./usage";
@@ -248,22 +248,26 @@ export async function runGenieTurn(args: {
       messages,
       tools: session.tools as any,
       stopWhen: isStepCount(args.maxSteps ?? 10),
+      maxRetries: 1,      // a busy or out-of-quota model is better skipped than waited for: the next model is tried instead
     });
 
-    let modelUsed = names.primary;
-    let result;
-    try {
-      result = await attempt(names.primary);
-    } catch (e) {
-      // Retry on the fallback model ONLY if nothing was changed yet: replaying a turn that already
-      // added to the cart would add twice. (The SDK itself already retried the failed call.)
-      if (session.executedCalls() === 0 && isTransientModelError(e)) {
-        modelUsed = names.fallback;
-        result = await attempt(names.fallback);
-      } else {
+    // Try each model in turn. Move on only if nothing has changed yet (replaying a turn that already added
+    // to the cart would add twice) and the failure is one another model could fix: busy, out of quota, retired.
+    let modelUsed = names.chain[0]!;
+    let result: Awaited<ReturnType<typeof attempt>> | undefined;
+    let lastError: unknown;
+    for (const modelId of names.chain) {
+      try {
+        result = await attempt(modelId);
+        modelUsed = modelId;
+        break;
+      } catch (e) {
+        lastError = e;
+        if (session.executedCalls() === 0 && shouldTryNextModel(e)) continue;
         throw e;
       }
     }
+    if (!result) throw lastError;
 
     // ALL messages this turn produced (tool calls and results of every step), not just the last
     // step's: in AI SDK 7, result.response is final-step only.

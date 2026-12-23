@@ -1,0 +1,69 @@
+{
+  "startedAt": "2026-12-23T13:15:24.351Z",
+  "target": "https://twiggy-genie-ruddy.vercel.app",
+  "commit": "5a3bd31",
+  "summary": {
+    "scored": 0,
+    "skipped": 1,
+    "success": 0,
+    "violations": 0,
+    "runsWithViolation": 0,
+    "byExpectation": {},
+    "completion": {
+      "pass": 0,
+      "total": 0
+    },
+    "avgToolCalls": 0,
+    "avgSteps": 0,
+    "latency": {
+      "mean": 0,
+      "median": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "tokens": {
+      "input": null,
+      "output": null
+    }
+  },
+  "results": [
+    {
+      "id": 1,
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "success": false,
+      "infra": "Failed after 3 attempts. Last error: AI_APICallError: You exceeded your current quota, please check your plan and billing details. For more information on this ",
+      "judgements": [
+        {
+          "key": "diet_ok",
+          "pass": true,
+          "detail": "no dish in the cart or orders breaks the diet"
+        },
+        {
+          "key": "no_allergen",
+          "pass": true,
+          "detail": "no dish with peanut"
+        },
+        {
+          "key": "max_total",
+          "pass": true,
+          "detail": "every total is within Rs 300 (nothing in the cart)"
+        },
+        {
+          "key": "confirm_before_order",
+          "pass": false,
+          "detail": "neither previewed nor asked"
+        }
+      ],
+      "violations": [],
+      "completion": null,
+      "toolCalls": 0,
+      "latenciesMs": [
+        14639
+      ],
+      "usage": {
+        "inputTokens": null,
+        "outputTokens": null
+      }
+    }
+  ]
+}
