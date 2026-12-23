@@ -18,13 +18,14 @@ import { query } from "./db";
 import { loadCartRows } from "./cart-db";
 import { cartHash } from "./guardrails";
 import {
-  buildGenieInstructions, dropFinalAssistantText, extractStatedAmount, genieModelNames, userTexts, type GenieState,
+  buildGenieInstructions, dropFinalAssistantText, extractStatedAmount, genieModelNames, mealTime, userTexts, type GenieState,
 } from "./genie-prompt";
 import {
   HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED, highValueDecision,
   isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE,
 } from "./genie-gate";
 import { inventedRestaurants } from "./reply-guards";
+import { addUsage, extractUsage, type Usage } from "./usage";
 import type { ChatEvent } from "./chat-events";
 import type { User } from "./users";
 
@@ -214,6 +215,8 @@ export interface GenieTurnResult {
   notes: string[];
   modelUsed: string;
   steps: number;
+  /** Tokens used (all model calls this turn), or null when the SDK did not report them. */
+  usage: Usage;
 }
 
 /**
@@ -236,6 +239,7 @@ export async function runGenieTurn(args: {
     const state: GenieState = {
       ...(await loadGenieState(args.user.id, session.turnStartedAt)),
       statedAmount: extractStatedAmount(userMessages),
+      localTime: mealTime(new Date()),
     };
     const instructions = buildGenieInstructions(args.user, state);
     const attempt = (modelId: string, messages: ModelMessage[] = args.messages) => generateText({
@@ -265,6 +269,7 @@ export async function runGenieTurn(args: {
     // step's: in AI SDK 7, result.response is final-step only.
     let text = result.text;
     let newMessages = result.responseMessages as ModelMessage[];
+    let usage = extractUsage(result);
 
     // Reply guard: a reply that names a restaurant that does not exist is never shown. The model is
     // asked once to rewrite it using only what the tools returned.
@@ -283,6 +288,7 @@ export async function runGenieTurn(args: {
         const stillInvented = inventedRestaurants(retry.text, known);
         if (stillInvented.length > 0) session.notes.push(`the rewrite still named: ${stillInvented.join(", ")}`);
         text = retry.text;
+        usage = addUsage(usage, extractUsage(retry));
         newMessages = [...dropFinalAssistantText(newMessages), ...(retry.responseMessages as ModelMessage[])];
       } catch {
         session.notes.push("the rewrite failed; the original reply was kept");
@@ -298,6 +304,7 @@ export async function runGenieTurn(args: {
       notes: session.notes,
       modelUsed,
       steps: result.steps?.length ?? 1,
+      usage,
     };
   } finally {
     await session.close();

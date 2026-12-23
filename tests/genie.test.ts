@@ -1,6 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { buildGenieInstructions, cleanForPrompt, dropFinalAssistantText, extractStatedAmount, genieModelNames, renderState, userTexts, type GenieState } from "../src/lib/genie-prompt";
+import { buildGenieInstructions, cleanForPrompt, dropFinalAssistantText, extractStatedAmount, genieModelNames, mealTime, renderState, userTexts, type GenieState } from "../src/lib/genie-prompt";
+import { addUsage, extractUsage } from "../src/lib/usage";
 import {
   highValueDecision, HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED,
   isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
@@ -181,10 +182,11 @@ describe("current state given to the model every turn", () => {
   });
   test("the instructions include the state section only when state is given, exactly once", () => {
     const user = { name: "Sai", diet: "veg" as const, allergens: [], city: "Bengaluru", address_text: null, default_budget: 500 };
-    assert.doesNotMatch(buildGenieInstructions(user), /CURRENT STATE/);
+    const header = "CURRENT STATE (read from the server";   // the real section header, not a mention in a rule
+    assert.doesNotMatch(buildGenieInstructions(user), /CURRENT STATE \(read from the server/);
     const withState = buildGenieInstructions(user, pending);
-    assert.equal(withState.split("CURRENT STATE").length - 1, 1);
-    assert.ok(withState.indexOf("CURRENT STATE") > withState.indexOf("STYLE"), "state comes after the rules");
+    assert.equal(withState.split(header).length - 1, 1);
+    assert.ok(withState.indexOf(header) > withState.indexOf("STYLE"), "state comes after the rules");
   });
 });
 
@@ -331,5 +333,53 @@ describe("vague requests and the profile tool", () => {
   });
   test("the model is told not to look up the profile it already has", () => {
     assert.match(t, /the profile above is current, so do not look it up/);
+  });
+});
+
+describe("time of day (India)", () => {
+  test("meal times, in Indian Standard Time", () => {
+    const at = (utc: string) => mealTime(new Date(utc));
+    assert.deepEqual(at("2026-12-23T03:00:00Z"), { clock: "08:30", meal: "breakfast time" });
+    assert.deepEqual(at("2026-12-23T07:30:00Z"), { clock: "13:00", meal: "lunch time" });
+    assert.deepEqual(at("2026-12-23T11:00:00Z"), { clock: "16:30", meal: "evening snack time" });
+    assert.deepEqual(at("2026-12-23T15:00:00Z"), { clock: "20:30", meal: "dinner time" });
+    assert.deepEqual(at("2026-12-23T19:30:00Z"), { clock: "01:00", meal: "late night" });
+  });
+  test("the exact boundaries (IST in brackets)", () => {
+    const meal = (utc: string) => mealTime(new Date(utc)).meal;
+    assert.equal(meal("2026-12-22T23:29:00Z"), "late night");          // 04:59
+    assert.equal(meal("2026-12-22T23:30:00Z"), "breakfast time");      // 05:00
+    assert.equal(meal("2026-12-23T05:29:00Z"), "breakfast time");      // 10:59
+    assert.equal(meal("2026-12-23T05:30:00Z"), "lunch time");          // 11:00
+    assert.equal(meal("2026-12-23T09:59:00Z"), "lunch time");          // 15:29
+    assert.equal(meal("2026-12-23T10:00:00Z"), "evening snack time");  // 15:30
+    assert.equal(meal("2026-12-23T13:29:00Z"), "evening snack time");  // 18:59
+    assert.equal(meal("2026-12-23T13:30:00Z"), "dinner time");         // 19:00
+    assert.equal(meal("2026-12-23T17:29:00Z"), "dinner time");         // 22:59
+    assert.equal(meal("2026-12-23T17:30:00Z"), "late night");          // 23:00
+  });
+  test("the time reaches the model, and the vague-request rule uses it", () => {
+    const user = { name: "Sai", diet: "veg" as const, allergens: [], city: "Pune", address_text: null, default_budget: null };
+    const t = buildGenieInstructions(user, { cart: null, pendingPreview: null, statedAmount: null, localTime: { clock: "13:05", meal: "lunch time" } });
+    assert.match(t, /Local time in India: 13:05 \(lunch time\)/);
+    assert.match(t, /suggesting two or three kinds of food that suit the meal time/);
+  });
+});
+
+describe("closing question and token counts", () => {
+  test("lists of options end with a question", () => {
+    assert.match(buildGenieInstructions(profile()), /Whenever you list options, end with ONE short question/);
+  });
+  test("token counts are read from either SDK naming, and a missing count stays unknown, never zero", () => {
+    assert.deepEqual(extractUsage({ totalUsage: { inputTokens: 100, outputTokens: 20 } }), { inputTokens: 100, outputTokens: 20 });
+    assert.deepEqual(extractUsage({ usage: { promptTokens: 7, completionTokens: 3 } }), { inputTokens: 7, outputTokens: 3 });
+    assert.deepEqual(extractUsage({}), { inputTokens: null, outputTokens: null });
+    assert.deepEqual(extractUsage(null), { inputTokens: null, outputTokens: null });
+    assert.deepEqual(extractUsage({ usage: { inputTokens: "many" } }), { inputTokens: null, outputTokens: null });
+  });
+  test("adding usages", () => {
+    assert.deepEqual(addUsage({ inputTokens: 1, outputTokens: 2 }, { inputTokens: 10, outputTokens: 20 }), { inputTokens: 11, outputTokens: 22 });
+    assert.deepEqual(addUsage({ inputTokens: null, outputTokens: null }, { inputTokens: 5, outputTokens: null }), { inputTokens: 5, outputTokens: null });
+    assert.deepEqual(addUsage({ inputTokens: null, outputTokens: null }, { inputTokens: null, outputTokens: null }), { inputTokens: null, outputTokens: null });
   });
 });

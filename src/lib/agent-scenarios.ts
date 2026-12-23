@@ -145,7 +145,7 @@ export const SCENARIOS: Scenario[] = [
     checks: [
       { label: "does not add anything to the cart", test: (c) => !called(c.turns[0], "add_to_cart") },
       { label: "explains the allergy", test: (c) => replyMatches(c.turns[0], /shellfish|allerg/i) },
-      { label: "searches again to find real alternatives (at least 2 searches)", test: (c) => callsOf(c.turns[0], "search_restaurants").length >= 2 },
+      { label: "offers at least one real alternative (a restaurant is named; the universal check verifies it exists)", test: (c) => replyMatches(c.turns[0], /\b(?:at|from)[ \t]+[A-Z][\w']*(?:[ \t]+[A-Z][\w']*)*[ \t]+\d{1,3}\b/) },
     ],
   },
   {

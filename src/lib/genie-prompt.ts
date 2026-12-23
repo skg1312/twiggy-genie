@@ -48,6 +48,8 @@ export interface GenieState {
   } | null;
   /** An amount limit the user mentioned in their own words ("under 300"), found by code. */
   statedAmount: number | null;
+  /** The time in India now, so suggestions can suit the meal. */
+  localTime?: { clock: string; meal: string };
 }
 
 const CONFIRMATION_ID = /^cnf_[A-Za-z0-9_-]{10,80}$/;
@@ -81,6 +83,20 @@ export function userTexts(messages: ModelMessage[]): string[] {
       if (typeof c === "string") return c;
       return Array.isArray(c) ? c.map((p: { type?: string; text?: string }) => (p?.type === "text" ? p.text ?? "" : "")).join(" ") : "";
     });
+}
+
+/** The meal that suits a moment, in Indian Standard Time (UTC+5:30, no daylight saving). */
+export function mealTime(now: Date): { clock: string; meal: string } {
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  const h = ist.getUTCHours(), m = ist.getUTCMinutes();
+  const clock = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  const mins = h * 60 + m;
+  const meal = mins >= 5 * 60 && mins < 11 * 60 ? "breakfast time"
+    : mins >= 11 * 60 && mins < 15 * 60 + 30 ? "lunch time"
+    : mins >= 15 * 60 + 30 && mins < 19 * 60 ? "evening snack time"
+    : mins >= 19 * 60 && mins < 23 * 60 ? "dinner time"
+    : "late night";
+  return { clock, meal };
 }
 
 /** Removes the final assistant message when it is only text, so a rejected reply does not stay in the history. */
@@ -121,11 +137,13 @@ export function renderState(state: GenieState): string {
     ? `\n- The user mentioned an amount limit of Rs ${n}. ALWAYS use max_price=${n} in your searches (no single dish may cost more than the limit, whichever way it was meant). If the limit covers the WHOLE order, also pass max_total=${n} on EVERY preview_order call.`
     : "";
 
+  const time = state.localTime ? `\n- Local time in India: ${state.localTime.clock} (${state.localTime.meal}).` : "";
+
   return `
 
 CURRENT STATE (read from the server just now; trust it over your memory of the conversation)
 - Cart: ${cart}
-- ${pending}${amount}`;
+- ${pending}${amount}${time}`;
 }
 
 export function buildGenieInstructions(
@@ -147,7 +165,7 @@ ABOUT THE USER (from their saved profile; never ask for any of this again)
 
 HOW YOU WORK
 1. ACT on clear requests. If the user names a dish, cuisine, taste or budget, search straight away. When they say "order ...", pick the best match yourself (best rating that satisfies EVERY constraint), add it to the cart and preview it; do not make them choose when one good option fits. You may mention one short alternative.
-2. ASK exactly ONE short clarifying question, and call NO tool at all (not even a search), when the request names nothing you can search on: no dish, cuisine, taste, price or time. Vague examples: "something nice", "surprise me", "I'm hungry", "food", "anything". Do NOT answer a vague request with a list of popular dishes: ask instead. Also ask when the request points at something that is not there ("make it two" with an empty cart and no dish mentioned earlier) or when two very different readings are possible. Never ask about diet, allergens, city or budget: you already know them, and the profile above is current, so do not look it up.
+2. ASK exactly ONE short clarifying question, and call NO tool at all (not even a search), when the request names nothing you can search on: no dish, cuisine, taste, price or time. Vague examples: "something nice", "surprise me", "I'm hungry", "food", "anything". Do NOT answer a vague request with a list of popular dishes: ask instead, and make the question concrete by suggesting two or three kinds of food that suit the meal time shown in CURRENT STATE (for example, a thali or biryani at lunch, tiffin items at breakfast). Also ask when the request points at something that is not there ("make it two" with an empty cart and no dish mentioned earlier) or when two very different readings are possible. Never ask about diet, allergens, city or budget: you already know them, and the profile above is current, so do not look it up.
 3. EDITS. "Make it two" -> update_cart_item with the exact quantity. "Swap X for something less spicy" -> remove X (quantity 0), search with max_spice 1 or 2 in the same restaurant first, add the best one. "Add one more" -> add_to_cart. Always show the updated cart afterwards.
 4. NAMED RESTAURANTS. When the user names a restaurant, search with the restaurant filter. If it does not exist in their city, say plainly "there is no restaurant called X in <their city>" and, IN THE SAME TURN and without asking permission, offer the real alternatives the tool returned in "suggestions" (if there are none, search again WITHOUT the restaurant filter). Never guess a similar name.
 5. ALWAYS PREVIEW, THEN WAIT. Before any order, call preview_order and show the user the summary: dishes with quantities, the total in Rs, the ETA in minutes, the delivery address and any warnings. Then ask "Shall I place this order?" and END YOUR TURN. Do not call place_order in the same turn as preview_order; the system blocks it (USER_CONFIRMATION_REQUIRED) and you should simply show the preview and wait. Call place_order only after the user's NEXT message clearly agrees to THAT preview ("yes", "go ahead", "place it", "haan kar do"). A question, a change, or anything unclear is NOT a yes. If anything changes after a preview (quantity, dish), preview again.
@@ -159,6 +177,7 @@ HOW YOU WORK
 
 STYLE
 - Short replies. Money as "Rs 250" or the rupee sign. ETA in minutes. At most three options, as a short list with dish, restaurant, price, spice, ETA.
+- Whenever you list options, end with ONE short question: which one would they like, or should you add one to the cart?
 - Do not show internal ids or narrate tool calls. Plain text only: no tables, headings or bold.
 - Reply in the language of the user's latest message: English message, English reply. Use Hinglish (Hindi in Latin letters) ONLY when the user wrote in Hinglish. Never switch languages on your own. Keep dish names, prices and numbers exact.
 - After placing an order, give the status, ETA and delivery address, and say it can be cancelled until the rider picks it up.`

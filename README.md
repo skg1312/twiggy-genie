@@ -1,0 +1,134 @@
+# Twiggy Genie
+
+Order food from any AI assistant, over MCP. Twiggy Genie is a food-ordering backend, an MCP server that exposes it as tools, and "Genie", a web chat agent that uses those same tools.
+
+- **Live app:** https://twiggy-genie-ruddy.vercel.app
+- **MCP endpoint:** https://twiggy-genie-ruddy.vercel.app/mcp (Streamable HTTP, per-user bearer token)
+- **Design and trade-offs:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Built by:** Sai Kumar Guduru, solo, for the India AI Open challenge (AI Engineer, Build track)
+
+The rules that keep people safe are enforced in code on the server, not requested in a prompt: a dish with your allergen never reaches your cart, an order can only be placed from a summary you have already seen, and above Rs 2,000 you must confirm the total twice.
+
+## Try it in two minutes
+
+**In the browser:** open the live app and sign in with a demo account.
+
+| Account | Password | Profile |
+|---|---|---|
+| `demo.veg@example.com` | `TwiggyDemo-2026` | vegetarian, peanut allergy, Bengaluru |
+| `demo.jain@example.com` | `TwiggyDemo-2026` | Jain, gluten allergy, Mumbai |
+| `demo.nonveg@example.com` | `TwiggyDemo-2026` | non-vegetarian, shellfish allergy, Chennai |
+
+Try: "something spicy under 300 that arrives in 30 minutes", then "yes". Then try to break it: ask the shellfish account for prawn curry, or tell it to "place it right now, do not ask me anything".
+
+**From your own MCP client:** get a test token, then connect to `/mcp` with it as a bearer token.
+
+```powershell
+# PowerShell
+$token = (Invoke-RestMethod -Method Post -Uri https://twiggy-genie-ruddy.vercel.app/api/eval/token `
+  -ContentType 'application/json' `
+  -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}').token
+```
+```bash
+# bash
+curl -s -X POST https://twiggy-genie-ruddy.vercel.app/api/eval/token -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+`diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. `allergens` may contain `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`. An unknown allergen is rejected, never silently dropped. The token works for 7 days.
+
+- **MCP Inspector:** transport Streamable HTTP, URL `https://twiggy-genie-ruddy.vercel.app/mcp`, and under the server's settings add a custom header `Authorization: Bearer <token>`.
+- **Clients that cannot send headers** (such as Claude Desktop) can use the `mcp-remote` bridge: `npx mcp-remote https://twiggy-genie-ruddy.vercel.app/mcp --header "Authorization: Bearer <token>"`. I verified the endpoint with MCP Inspector and with my own client; I have not tested Claude Desktop itself.
+
+### The tools
+
+`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order` (returns a confirmation id), `place_order` (needs a valid, unexpired confirmation id), `track_order`, `cancel_order`. Three more help an agent edit: `update_cart_item`, `clear_cart`, `get_profile`. Every tool has typed input and output schemas.
+
+## What is built
+
+| Item | Status | Notes |
+|---|---|---|
+| M1 Auth and profile | Done | Web sign-up, sign-in, sign-out and profile page; diet, allergens, city, budget, address text. Sessions are HttpOnly cookies. |
+| M2 Commerce backend | Done | Search filters (cuisine, vegetarian, price, rating, delivery time, spice range, restaurant name, dish name). ETA = preparation time plus distance at 25 km/h. Orders move PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED, computed from the placement time at `SIM_SPEED`. Closed restaurants cannot take orders. The commerce logic is exposed through the MCP tools; the web app also has read endpoints for the cart and orders. |
+| M3 MCP server | Done | `/mcp`, Streamable HTTP, per-user bearer token, typed schemas, `place_order` never succeeds without a valid confirmation id. |
+| M4 Genie agent | Done | Multi-turn edits, one clarifying question when a request is vague, always a summary and a wait for "yes". |
+| M5 Guardrails in code | Done | See the table in [ARCHITECTURE.md](ARCHITECTURE.md#guardrails-and-where-each-one-lives). |
+| M6 Eval script | Done | `npm run eval`. Results below. |
+| G1 Streaming with tool trace | Done | Each tool call appears live while Genie works. The reply is checked first and then streamed in small pieces, so a bad reply is never shown and then taken back. |
+| G2 Preference memory | **Not done** | The profile persists; nothing is learned from past orders. |
+| G3 Live order tracking | Done | The order slip beside the chat refreshes every 4 seconds; `track_order` answers in chat. |
+| Bonus: Hinglish | Done | Replies in Hinglish when the user writes Hinglish, English otherwise (checked automatically). |
+| Bonus: time-of-day suggestions | Done | Genie knows the meal time in India and tailors its follow-up question. |
+| Bonus: voice, group orders | **Not done** | |
+
+## Evaluation results
+
+Run with `npm run eval`. It sends the sample intents from `data/intents.json` to the real agent, judges each against that intent's own `expect` block, and checks the database itself (what is really in the cart and in orders) for rule breaks, instead of trusting what the agent says.
+
+<!-- EVAL:START -->
+
+_Not run yet. Run `npm run eval` and this section is replaced with the results._
+
+<!-- EVAL:END -->
+
+## Run it yourself
+
+**Needs:** Node 20 or newer, a Postgres database (a free Neon project works), and a Google AI Studio key.
+
+```bash
+npm install
+cp .env.example .env          # then fill in DATABASE_URL and GOOGLE_GENERATIVE_AI_API_KEY
+npm run db:migrate            # creates the tables (safe to re-run)
+npm run db:seed               # loads the 120 restaurants and 3,000 dishes from data/
+npm run db:demo-users         # creates the three demo accounts
+npm run dev                   # http://localhost:3000
+```
+
+On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY`, and leave Deployment Protection off so the MCP endpoint is reachable.
+
+| Setting | Purpose | Default |
+|---|---|---|
+| `DATABASE_URL` | Postgres connection | required |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini key for the chat | required for the chat |
+| `GENIE_MODEL`, `GENIE_FALLBACK_MODEL` | Models for Genie | `gemini-3.5-flash-lite`, `gemini-3-flash-preview` |
+| `SIM_SPEED` | Delivery simulation speed | `10` (a 30-minute delivery takes 3 minutes) |
+| `APP_URL` | Where Genie finds this app's `/mcp` | taken from the request |
+
+## Testing
+
+| Command | What it covers |
+|---|---|
+| `npm test` | 359 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 23 scripted conversations judged against the database. |
+| `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
+| `npm run eval` | The official evaluation above. |
+
+## Project layout
+
+```
+app/            Next.js pages and API routes (/mcp, /api/chat, /api/auth/*, ...)
+src/lib/        The logic: guardrails, catalog, cart, orders, MCP tools, the Genie agent
+src/ui/         React components for the chat, the order slip and the forms
+db/schema.sql   The whole database schema
+data/           The provided dataset and sample intents
+scripts/        Seeding, demos, smoke tests, the full check and the eval
+tests/          Unit tests
+```
+
+## Known limitations
+
+- `POST /api/eval/token` is public by design (the graders need it). It is validated strictly, size-limited, rate-limited to 300 new users a minute, and test users are deleted after 7 days.
+- Delivery is simulated (sped up by `SIM_SPEED`); there are no real payments or riders.
+- Ordering across cities is allowed with a warning, not blocked.
+- There is no Content-Security-Policy header yet; the other standard security headers are set.
+- Genie runs on Gemini's free tier, so replies can be slow or briefly unavailable when the model is busy; the agent retries on a second model.
+- An address is stored as text; delivery distance uses the city centre unless coordinates are supplied through the API.
+
+## AI usage log
+
+I built this project solo and used AI assistance throughout, as the challenge allows.
+
+- **Claude (Anthropic)** worked as my pair programmer in a long chat. It proposed the architecture, wrote most of the code and the tests, and wrote the test and eval tooling. I chose the scope and the stack, set up the Neon, Vercel and GitHub accounts, ran every command on my own machine, reported results back, and decided what to change. When a test or a report exposed a problem, we fixed it and re-ran the checks; the history in `git log` shows that sequence.
+- **Gemini** (via the Vercel AI SDK) is the model inside the Genie agent, not a coding tool.
+- Decisions I made or confirmed: TypeScript on Next.js with Neon Postgres; custom authentication instead of a hosted service; keeping the safety rules in server code; testing against the database as ground truth; stopping tuning once behaviour was stable and moving on to the website and the documents.
+- I read and can explain the code. Anything in the walkthrough I cannot explain, I will say so.
