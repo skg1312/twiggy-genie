@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type CartView, type OrderTracking, type User } from "./api";
 import type { UiTurn } from "../lib/chat-events";
+import { allergenWords } from "../lib/dashboard";
 import { formatWhen, rupees, STATUS_LABEL, toolLabel } from "../lib/format";
 
 interface AuditRow { id: string; admin_email: string | null; action: string; target_type: string | null; target_id: string | null; created_at: string }
@@ -79,7 +80,7 @@ function DetailPanel({ id, onClose }: { id: string; onClose: () => void }) {
       <div className="detail-head">
         <div>
           <h2>{d.user.name ?? d.user.email ?? "Test account"}</h2>
-          <p className="admin-note">{d.user.email ?? "No email (test account)"}. Joined {when(d.user.created_at)}. {d.user.diet}, {d.user.allergens.length ? `avoids ${d.user.allergens.join(", ")}` : "no allergies"}, {d.user.city}.</p>
+          <p className="admin-note">{d.user.email ?? "No email (test account)"}. Joined {when(d.user.created_at)}. {d.user.diet}, {d.user.allergens.length ? `avoids ${allergenWords(d.user.allergens)}` : "no allergies"}, {d.user.city}.</p>
         </div>
         <button type="button" className="btn btn-quiet" onClick={onClose}>Close</button>
       </div>
@@ -143,7 +144,7 @@ function UsersTab() {
             <tbody>{list.users.map((u) => (
               <tr key={u.id}>
                 <td>{u.name ? `${u.name}, ` : ""}{u.email ?? "test account"}{u.is_admin && <span className="badge">admin</span>}{u.is_eval && <span className="badge badge-quiet">test</span>}</td>
-                <td>{u.diet}, {u.city}{u.allergens.length ? `, avoids ${u.allergens.join(", ")}` : ""}</td>
+                <td>{u.diet}, {u.city}{u.allergens.length ? `, avoids ${allergenWords(u.allergens)}` : ""}</td>
                 <td>{u.orders}</td>
                 <td>{u.chat_turns ? `${u.chat_turns} exchanges, ${when(u.last_chat)}` : "none"}</td>
                 <td>{when(u.created_at)}</td>

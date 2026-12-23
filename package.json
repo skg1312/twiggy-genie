@@ -23,8 +23,8 @@
         "gemini:bench": "tsx --env-file-if-exists=.env scripts/gemini-bench.ts",
         "genie": "tsx --env-file-if-exists=.env scripts/genie-cli.ts",
         "check:all": "tsx --env-file-if-exists=.env scripts/full-check.ts",
-        "smoke:auth": "tsx scripts/auth-smoke.ts",
-        "smoke:chat": "tsx scripts/chat-smoke.ts",
+        "smoke:auth": "tsx --env-file-if-exists=.env scripts/auth-smoke.ts",
+        "smoke:chat": "tsx --env-file-if-exists=.env scripts/chat-smoke.ts",
         "eval": "tsx --env-file-if-exists=.env scripts/eval.ts",
         "db:demo-users": "tsx --env-file-if-exists=.env scripts/demo-users.ts",
         "quota:check": "tsx --env-file-if-exists=.env scripts/quota-check.ts",
@@ -34,6 +34,7 @@
         "smoke:admin": "tsx --env-file-if-exists=.env scripts/admin-smoke.ts",
         "smoke:dashboard": "tsx --env-file-if-exists=.env scripts/dashboard-smoke.ts",
         "smoke:group": "tsx --env-file-if-exists=.env scripts/group-smoke.ts",
+        "db:cleanup-smoke": "tsx --env-file-if-exists=.env scripts/cleanup-smoke.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

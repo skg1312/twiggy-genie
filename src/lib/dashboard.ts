@@ -67,3 +67,8 @@ export const PERSONAL_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_PERSONAL_TOKENS = 5;
 
 export const canCreatePersonalToken = (live: number): boolean => live < MAX_PERSONAL_TOKENS;
+
+/** "dairy, tree nuts": allergen codes as words, for places that show other people's profiles. */
+export function allergenWords(allergens: readonly string[]): string {
+  return allergens.map((a) => (ALLERGEN_OPTIONS.find((o) => o.value === a)?.label ?? a.replace(/_/g, " ")).toLowerCase()).join(", ");
+}

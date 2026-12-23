@@ -57,6 +57,8 @@ const endedOk = (s: Streamed, name: string) => {
   return s.events.some((e) => e.type === "tool_end" && starts.includes(e.id) && e.ok);
 };
 
+import { deleteTestAccounts } from "./smoke-cleanup";
+
 async function main() {
   console.log(`Testing the chat on ${BASE}`);
   const stamp = Date.now().toString(36);
@@ -120,6 +122,7 @@ async function main() {
   expect("the history is empty", (await call("GET", "/api/chat", cookie)).body?.turns?.length, 0);
   expect("the placed order is untouched", (await call("GET", "/api/orders", cookie)).body?.orders?.length, 1);
 
+  console.log(`\n${await deleteTestAccounts([`chat.${stamp}@example.com`])}`);
   console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
   if (failures > 0) process.exit(1);
 }

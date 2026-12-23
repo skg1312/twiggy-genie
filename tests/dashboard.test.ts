@@ -104,6 +104,7 @@ describe("connecting an assistant", () => {
 });
 
 import { formatWhen } from "../src/lib/format";
+import { allergenWords } from "../src/lib/dashboard";
 import { istHour } from "../src/lib/meal-time";
 import { resolveNav } from "../src/lib/nav-state";
 
@@ -148,5 +149,19 @@ describe("what the navigation shows", () => {
     assert.deepEqual(resolveNav({ loading: false, signedIn: true, isAdmin: false, initial: { signedIn: false, isAdmin: false } }), { kind: "signed-in", admin: false });
     assert.deepEqual(resolveNav({ loading: false, signedIn: false, isAdmin: false, initial: { signedIn: true, isAdmin: true } }), { kind: "signed-out" });
     assert.deepEqual(resolveNav({ loading: false, signedIn: true, isAdmin: true }), { kind: "signed-in", admin: true });
+  });
+});
+
+describe("allergens as words in the admin screens", () => {
+  test("codes become readable lower-case words, in the order given", () => {
+    assert.equal(allergenWords(["dairy", "tree_nut"]), "dairy, tree nuts");
+    assert.equal(allergenWords(["peanut"]), "peanut");
+    assert.equal(allergenWords([]), "");
+  });
+  test("an unknown code is shown as plain text, never as an underscore code or a crash", () => {
+    assert.equal(allergenWords(["some_new_thing"]), "some new thing");
+  });
+  test("every real allergen has a word", () => {
+    for (const a of ["dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"]) assert.doesNotMatch(allergenWords([a]), /_/, a);
   });
 });

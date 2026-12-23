@@ -111,8 +111,9 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 508 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm test` | 511 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
 | `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 25 scripted conversations judged against the database. |
+| `npm run db:cleanup-smoke` | Lists (and with `-- --yes` deletes) the leftover throwaway accounts that smoke tests made on machines without database access. The smoke tests delete their own accounts when they can. |
 | `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
 | `npm run smoke:dashboard -- <url>` | The home page's data and the assistant-connection tokens: who may make them, the limit of five (including eight clicks at once), and revoking. |
 | `npm run smoke:group -- <url>` | Group orders and preference memory through a real token: the group is enforced in search, the cart and orders, and ends when the order is placed. |

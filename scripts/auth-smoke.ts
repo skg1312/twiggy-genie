@@ -43,6 +43,8 @@ const stamp = Date.now().toString(36);
 const profile = { diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500, name: "Smoke Test" };
 const goodPassword = "correct-horse-battery-9";
 
+import { deleteTestAccounts } from "./smoke-cleanup";
+
 async function main() {
   console.log(`Testing accounts on ${BASE}`);
 
@@ -125,6 +127,7 @@ async function main() {
   expect("logout succeeds and clears the cookie", [out.status, /Max-Age=0/i.test(out.setCookie.find((c) => c.startsWith("tw_session=")) ?? "")], [200, true]);
   expect("the old cookie is dead on the SERVER too (not merely forgotten by the browser)", (await call("GET", "/api/me", { cookie })).status, 401);
 
+  console.log(`\n${await deleteTestAccounts([`smoke.${stamp}@example.com`, `smoke.other.${stamp}@example.com`])}`);
   console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
   if (failures > 0) process.exit(1);
 }
