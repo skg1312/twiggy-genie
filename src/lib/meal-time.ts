@@ -11,3 +11,8 @@ export function mealTime(now: Date): { clock: string; meal: string } {
     : "late night";
   return { clock, meal };
 }
+
+/** The hour (0 to 23) in India. Used instead of the machine's own clock so the server (UTC) and the browser (IST) always agree. */
+export function istHour(now: Date): number {
+  return new Date(now.getTime() + 330 * 60_000).getUTCHours();
+}

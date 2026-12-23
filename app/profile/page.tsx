@@ -28,7 +28,7 @@ export default function ProfilePage() {
 
   return (
     <>
-      <SiteNav />
+      <SiteNav initial={{ signedIn: true, isAdmin: false }} />
       <main className="form-page">
         <h1>Your profile</h1>
         <p className="lede">Genie uses this on every request. Changes apply to your next message.</p>

@@ -102,3 +102,51 @@ describe("connecting an assistant", () => {
     assert.notEqual(PERSONAL_TOKEN_LABEL, "genie-chat");
   });
 });
+
+import { formatWhen } from "../src/lib/format";
+import { istHour } from "../src/lib/meal-time";
+import { resolveNav } from "../src/lib/nav-state";
+
+describe("the same text on the server and in the browser (no hydration mismatch)", () => {
+  test("a date reads the same in India time, whatever the machine's own time zone is", () => {
+    const iso = "2026-12-23T14:44:00.000Z";
+    const original = process.env.TZ;
+    const seen = new Set<string>();
+    try {
+      for (const tz of ["UTC", "Asia/Kolkata", "America/New_York", "Pacific/Auckland", "Europe/London"]) { process.env.TZ = tz; seen.add(formatWhen(iso)); }
+    } finally { if (original === undefined) delete process.env.TZ; else process.env.TZ = original; }
+    assert.equal(seen.size, 1, [...seen].join(" | "));
+    assert.match([...seen][0]!, /23 Dec 2026/);
+    assert.match([...seen][0]!, /8:14\s?pm/i);
+  });
+  test("a missing or broken date never throws", () => {
+    assert.equal(formatWhen(null), "never");
+    assert.equal(formatWhen(undefined), "never");
+    assert.equal(formatWhen("not a date"), "unknown");
+  });
+  test("the hour is India's hour, whatever the machine's time zone is", () => {
+    const at = new Date("2026-12-23T15:00:00Z");           // 20:30 in India
+    const original = process.env.TZ;
+    try { for (const tz of ["UTC", "America/New_York", "Asia/Tokyo"]) { process.env.TZ = tz; assert.equal(istHour(at), 20, tz); } }
+    finally { if (original === undefined) delete process.env.TZ; else process.env.TZ = original; }
+    assert.equal(istHour(new Date("2026-12-22T18:29:59Z")), 23);
+    assert.equal(istHour(new Date("2026-12-22T18:30:00Z")), 0);
+  });
+});
+
+describe("what the navigation shows", () => {
+  const a = { signedIn: false, isAdmin: false };
+  test("the server's answer is used until the browser has asked: signed-in links from the first paint", () => {
+    assert.deepEqual(resolveNav({ loading: true, ...a, initial: { signedIn: true, isAdmin: false } }), { kind: "signed-in", admin: false });
+    assert.deepEqual(resolveNav({ loading: true, ...a, initial: { signedIn: true, isAdmin: true } }), { kind: "signed-in", admin: true });
+    assert.deepEqual(resolveNav({ loading: true, ...a, initial: { signedIn: false, isAdmin: false } }), { kind: "signed-out" });
+  });
+  test("with nothing known yet it shows NO links, never the wrong ones", () => {
+    assert.deepEqual(resolveNav({ loading: true, ...a }), { kind: "none" });
+  });
+  test("once the browser has asked, its answer wins (even against a wrong guess)", () => {
+    assert.deepEqual(resolveNav({ loading: false, signedIn: true, isAdmin: false, initial: { signedIn: false, isAdmin: false } }), { kind: "signed-in", admin: false });
+    assert.deepEqual(resolveNav({ loading: false, signedIn: false, isAdmin: false, initial: { signedIn: true, isAdmin: true } }), { kind: "signed-out" });
+    assert.deepEqual(resolveNav({ loading: false, signedIn: true, isAdmin: true }), { kind: "signed-in", admin: true });
+  });
+});

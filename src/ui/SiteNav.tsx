@@ -3,10 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { api } from "./api";
+import { resolveNav, type NavInitial } from "../lib/nav-state";
 import { useUser } from "./useUser";
 
-export function SiteNav() {
+/** `initial` is what the server already knows about who is signed in, so the links are right from the first paint. */
+export function SiteNav({ initial }: { initial?: NavInitial }) {
   const { user, loading, isAdmin } = useUser();
+  const view = resolveNav({ loading, signedIn: user !== null, isAdmin, initial });
   const path = usePathname();
 
   async function signOut() {
@@ -20,12 +23,12 @@ export function SiteNav() {
     <header className="nav">
       <Link href="/" className="brand"><span className="brand-mark" aria-hidden="true" />Twiggy Genie</Link>
       <nav className="nav-links" aria-label="Main">
-        {loading ? null : user ? (
+        {view.kind === "none" ? null : view.kind === "signed-in" ? (
           <>
             <Link href="/" aria-current={current("/")}>Home</Link>
             <Link href="/chat" aria-current={current("/chat")}>Chat</Link>
             <Link href="/profile" aria-current={current("/profile")}>Profile</Link>
-            {isAdmin && <Link href="/admin" aria-current={current("/admin")}>Admin</Link>}
+            {view.admin && <Link href="/admin" aria-current={current("/admin")}>Admin</Link>}
             <button type="button" onClick={signOut}>Sign out</button>
           </>
         ) : (

@@ -88,3 +88,10 @@ export function minutesUntil(iso: string, now: number = Date.now()): number {
   const t = Date.parse(iso);
   return Number.isNaN(t) ? 0 : Math.max(0, Math.ceil((t - now) / 60000));
 }
+
+/** "23 Dec 2026, 8:14 pm" in India time. The time zone is fixed so the server and the browser print the same text. */
+export function formatWhen(iso: string | null | undefined): string {
+  if (!iso) return "never";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "unknown" : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+}

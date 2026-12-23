@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { HomeSwitch } from "../src/ui/HomeSwitch";
+import { isAdmin } from "../src/lib/admin";
+import { loadDashboard } from "../src/lib/dashboard-load";
+import { currentUser } from "../src/lib/server-session";
+import { Dashboard } from "../src/ui/Dashboard";
 import { SiteNav } from "../src/ui/SiteNav";
 
 /** What a visitor sees. The slip on the right is a picture of the real thing, with an example order. */
@@ -59,12 +62,28 @@ Tools                  search_restaurants, get_menu, add_to_cart, view_cart,
   );
 }
 
-/** A visitor sees the landing page; a signed-in person sees their dashboard (see HomeSwitch). */
-export default function Home() {
+export const dynamic = "force-dynamic";           // the page depends on who is asking
+
+/**
+ * The SERVER decides, from the sign-in cookie, before anything is sent. A visitor gets the landing page; a
+ * signed-in person gets their dashboard already filled in. There is no swap and no "Loading", because the
+ * wrong page is never sent in the first place.
+ */
+export default async function Home() {
+  const user = await currentUser();
+  if (!user) {
+    return (
+      <>
+        <SiteNav initial={{ signedIn: false, isAdmin: false }} />
+        <Landing />
+      </>
+    );
+  }
+  const [admin, data] = await Promise.all([isAdmin(user.id).catch(() => false), loadDashboard(user).catch(() => null)]);
   return (
     <>
-      <SiteNav />
-      <HomeSwitch landing={<Landing />} />
+      <SiteNav initial={{ signedIn: true, isAdmin: admin }} />
+      <Dashboard initial={data ?? undefined} />
     </>
   );
 }

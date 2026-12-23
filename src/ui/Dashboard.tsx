@@ -6,13 +6,15 @@ import { api, type CartView, type OrderTracking, type User } from "./api";
 import { OrderCard } from "./OrderSlip";
 import { setAsk } from "./handoff";
 import { greeting, moodIdeas, profileSummary, reorderMessage, type DashboardStats } from "../lib/dashboard";
-import { isFinished, rupees, STATUS_LABEL } from "../lib/format";
-import { mealTime } from "../lib/meal-time";
+import type { DashboardPayload } from "../lib/dashboard-load";
+import { formatWhen, isFinished, rupees, STATUS_LABEL } from "../lib/format";
+import { istHour, mealTime } from "../lib/meal-time";
 
-interface DashboardData { user: User; cart: CartView; orders: OrderTracking[]; stats: DashboardStats; live_tokens: number; memory: { enabled: boolean; orders: number; lines: string[] }; mcp_url: string }
+/** What the page shows. `mcp_url` only comes with a refresh from the API. */
+type DashboardData = DashboardPayload & { mcp_url?: string };
 interface NewToken { token: string; expires_at: string; mcp_url: string }
 
-const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+const when = formatWhen;
 
 /** Opens the chat and, if there is something to say, sends it as soon as the chat is ready. */
 function startChat(text?: string) {
@@ -108,8 +110,9 @@ function AssistantCard({ data, onChanged }: { data: DashboardData; onChanged: ()
   );
 }
 
-export function Dashboard() {
-  const [data, setData] = useState<DashboardData | null>(null);
+/** `initial` comes from the server, so a signed-in person sees their dashboard in the very first response: no "Loading", no landing page. */
+export function Dashboard({ initial }: { initial?: DashboardPayload }) {
+  const [data, setData] = useState<DashboardData | null>(initial ?? null);
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState("");
 
@@ -119,7 +122,7 @@ export function Dashboard() {
     else if (r.error.status === 401) window.location.replace("/login");
     else setFailed(true);
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!initial) void load(); }, [load, initial]);          // with server data there is nothing to wait for
 
   const hasActive = data?.orders.some((o) => !isFinished(o.status)) ?? false;
   useEffect(() => {
@@ -141,7 +144,7 @@ export function Dashboard() {
   return (
     <main className="dash">
       <div className="dash-head">
-        <h1>{greeting(now.getHours(), data.user.name)}</h1>
+        <h1>{greeting(istHour(now), data.user.name)}</h1>
         <p className="dash-sub">It is {meal} in {data.user.city}. What are you in the mood for?</p>
       </div>
 

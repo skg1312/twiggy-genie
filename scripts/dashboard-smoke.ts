@@ -57,6 +57,21 @@ async function main() {
     expect("it is never cached", d.headers.get("cache-control"), "no-store");
     expect("no password material in it", /password|hash|scrypt/i.test(d.text), false);
 
+    section("The home page is decided by the server (no flash, no swap)");
+    const LANDING = "Order dinner by saying what you feel like";
+    const asVisitor = await fetch(`${BASE}/`);
+    const visitorHtml = await asVisitor.text();
+    expect("a visitor gets the landing page, with the sign-up links", [visitorHtml.includes(LANDING), visitorHtml.includes("What are you in the mood for"), visitorHtml.includes("Create account")], [true, false, true]);
+    const asMe = await fetch(`${BASE}/`, { headers: { cookie } });
+    const myHtml = await asMe.text();
+    expect("a signed-in person's FIRST response is already their dashboard, with their name", [myHtml.includes("What are you in the mood for"), /Good (morning|afternoon|evening)|Hello/.test(myHtml), myHtml.includes(", Dash")], [true, true, true]);
+    expect("...and the landing page is not in it at all (nothing to flash)", myHtml.includes(LANDING), false);
+    expect("...and no 'Loading' placeholder", myHtml.includes(">Loading<"), false);
+    expect("...and the signed-in navigation is there from the first byte", [myHtml.includes("Sign out"), myHtml.includes("Create account")], [true, false]);
+    const bogus = await (await fetch(`${BASE}/`, { headers: { cookie: `tw_session=twg_${"0".repeat(48)}` } })).text();
+    expect("a made-up or expired cookie is treated as a visitor", [bogus.includes(LANDING), bogus.includes("Sign out")], [true, false]);
+    expect("the personalised page can never be cached where someone else could receive it", /public|s-maxage/i.test(asMe.headers.get("cache-control") ?? ""), false);
+
     section("Connecting an assistant: who may");
     expect("signed out: refused (401)", (await call("POST", "/api/mcp-token")).status, 401);
     expect("a request from another website is refused (403)", (await call("POST", "/api/mcp-token", { cookie, headers: { origin: "https://evil.example" } })).status, 403);

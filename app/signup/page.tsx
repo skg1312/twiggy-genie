@@ -29,7 +29,7 @@ export default function SignupPage() {
 
   return (
     <>
-      <SiteNav />
+      <SiteNav initial={{ signedIn: false, isAdmin: false }} />
       <main className="form-page">
         <h1>Create your account</h1>
         <p className="lede">Tell Genie how you eat once. It checks every dish against this before it suggests or orders anything.</p>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type CartView, type OrderTracking, type User } from "./api";
 import type { UiTurn } from "../lib/chat-events";
-import { rupees, STATUS_LABEL, toolLabel } from "../lib/format";
+import { formatWhen, rupees, STATUS_LABEL, toolLabel } from "../lib/format";
 
 interface AuditRow { id: string; admin_email: string | null; action: string; target_type: string | null; target_id: string | null; created_at: string }
 interface Overview { counts: Record<string, number>; audit: AuditRow[] }
@@ -13,7 +13,7 @@ interface OrderRow { id: string; user_id: string; user_email: string | null; res
 interface OrderList { items: OrderRow[]; total: number; pages: number; page: number; window: number }
 interface Detail { user: User & { is_admin: boolean; created_at?: string }; orders: OrderTracking[]; cart: CartView; chat: { uiTurns: UiTurn[]; updatedAt: string | null } }
 
-const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "never");
+const when = formatWhen;
 
 const ACTION_WORDS: Record<string, string> = {
   view_user: "Opened a person's page", sign_out_everywhere: "Signed a person out everywhere", clear_chat: "Cleared a chat", cancel_order: "Cancelled an order",

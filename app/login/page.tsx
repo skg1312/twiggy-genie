@@ -22,7 +22,7 @@ export default function LoginPage() {
 
   return (
     <>
-      <SiteNav />
+      <SiteNav initial={{ signedIn: false, isAdmin: false }} />
       <main className="form-page">
         <h1>Sign in</h1>
         <p className="lede">Genie remembers your diet and allergies, so you only say them once.</p>
