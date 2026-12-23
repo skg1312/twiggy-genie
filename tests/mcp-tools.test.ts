@@ -42,6 +42,10 @@ class FakeShop implements Services {
   calls: Record<string, unknown[]> = {};
   private log(name: string, args: unknown) { (this.calls[name] ??= []).push(args); }
 
+  guests: unknown[] = [];
+  async setGroup(_user: unknown, guests: unknown[]) { this.log("setGroup", guests); this.guests = guests; }
+  async clearGroup() { this.log("clearGroup", null); this.guests = []; }
+
   async searchRestaurants(shopper: ShopperContext, filters: object) { this.log("search", filters); return searchCatalog(catalogRows, shopper, filters); }
   async fetchMenu(id: string, shopper: ShopperContext) {
     const r = restaurantById.get(id); if (!r) return null;
@@ -138,7 +142,7 @@ describe("tool registry", () => {
   });
   test("the extras that make edits and context possible are present", () => {
     const names = TOOLS.map((t) => t.name);
-    for (const n of ["update_cart_item", "clear_cart", "get_profile"]) assert.ok(names.includes(n), n);
+    for (const n of ["update_cart_item", "clear_cart", "get_profile", "set_group", "clear_group"]) assert.ok(names.includes(n), n);
   });
   test("every tool has a real description, a title, annotations and an output schema", () => {
     for (const t of TOOLS) {
@@ -275,7 +279,7 @@ describe("authentication and failure handling in the adapter", () => {
     for (const t of TOOLS) {
       const args = t.name === "add_to_cart" ? { dish_id: "D0001" } : t.name === "get_menu" ? { restaurant_id: "R001" }
         : t.name === "place_order" ? { confirmation_id: "x" } : t.name === "cancel_order" ? { order_id: "x" }
-        : t.name === "update_cart_item" ? { dish_id: "D0001", quantity: 1 } : {};
+        : t.name === "update_cart_item" ? { dish_id: "D0001", quantity: 1 } : t.name === "set_group" ? { guests: [{ diet: "veg" }] } : {};
       for (const ctx of [undefined, {}, { http: {} }, { http: { authInfo: { extra: {} } } }, { http: { authInfo: { extra: { user: { id: 5 } } } } }]) {
         const r = await call(t.name, args, ctx);
         assert.equal(r.isError, true, t.name);
@@ -388,5 +392,62 @@ describe("search messages tell the agent what to do when nothing is found", () =
     const schema = z.toJSONSchema(TOOLS.find((t) => t.name === "search_restaurants")!.inputSchema) as any;
     assert.match(schema.properties.query.description, /dish NAME/);
     assert.match(schema.properties.query.description, /cuisine filter/);
+  });
+});
+
+describe("ordering for a group (set_group, clear_group)", () => {
+  const groupCtx = (host = { diet: "veg", allergens: ["peanut"] }) => ({ http: { authInfo: { token: "t", clientId: USER.id, scopes: [], extra: { user: { ...USER, diet: "veg", allergens: ["peanut", "shellfish"] }, group: { host, guests: [] } } } } });
+
+  test("the guests are saved, and the result says what is now enforced (the strictest diet and everyone's allergies)", async () => {
+    const shop = new FakeShop();
+    const { call } = connect(shop);
+    const r = await call("set_group", { guests: [{ name: "Ravi", diet: "Jain" }, { name: "Meera", diet: "non-vegetarian", allergens: ["shellfish", "Peanuts"] }] }, groupCtx());
+    assert.equal(r.isError, undefined);
+    const out = structured(r);
+    assert.equal(out.ordering_for, 3);
+    assert.equal(out.restrictions.diet, "jain");
+    assert.deepEqual(out.restrictions.allergens, ["peanut", "shellfish"]);
+    assert.deepEqual((shop.calls["setGroup"]![0] as { name: string }[]).map((g) => g.name), ["Ravi", "Meera"]);
+  });
+  test("an unknown diet or allergy is refused with a clear message and saves nothing", async () => {
+    const shop = new FakeShop();
+    const { call } = connect(shop);
+    const r = await call("set_group", { guests: [{ name: "Ravi", diet: "vegan" }, { name: "Meera", diet: "veg", allergens: ["kiwi"] }] });
+    assert.equal(r.isError, true);
+    assert.equal(errorCode(r), "INVALID_GUESTS");
+    assert.match(JSON.parse(r.content[0].text).error.message, /Guest 1.*Guest 2.*kiwi/s);
+    assert.equal(shop.calls["setGroup"], undefined);
+  });
+  test("an empty list or more than the maximum is refused before anything runs", async () => {
+    const { call } = connect(new FakeShop());
+    assert.equal((await call("set_group", { guests: [] })).validationFailed, true);
+    assert.equal((await call("set_group", { guests: Array.from({ length: 9 }, () => ({ diet: "veg" })) })).validationFailed, true);
+  });
+  test("clear_group ends it", async () => {
+    const shop = new FakeShop();
+    const { call } = connect(shop);
+    const r = await call("clear_group");
+    assert.equal(structured(r).ordering_for, 1);
+    assert.deepEqual(structured(r).guests, []);
+    assert.equal(shop.calls["clearGroup"]!.length, 1);
+  });
+  test("get_profile tells the truth: the person's OWN diet and allergies, plus the guests, not the folded ones", async () => {
+    const guests = [{ name: "Ravi", diet: "jain", allergens: ["shellfish"] }];
+    const ctx = { http: { authInfo: { token: "t", clientId: USER.id, scopes: [], extra: { user: { ...USER, diet: "jain", allergens: ["peanut", "shellfish"] }, group: { host: { diet: "veg", allergens: ["peanut"] }, guests } } } } };
+    const { call } = connect(new FakeShop());
+    const out = structured(await call("get_profile", {}, ctx));
+    assert.equal(out.diet, "veg");
+    assert.deepEqual(out.allergens, ["peanut"]);
+    assert.deepEqual(out.group, guests);
+  });
+  test("with no group, get_profile lists no guests", async () => {
+    const { call } = connect(new FakeShop());
+    assert.deepEqual(structured(await call("get_profile")).group, []);
+  });
+  test("both tools carry the full description a client needs, and the group tool says never to guess allergies", () => {
+    const set = TOOLS.find((t) => t.name === "set_group")!;
+    assert.match(set.description, /Never guess a person's allergies/);
+    assert.match(set.description, /safe for EVERYONE/);
+    assert.equal(TOOLS.find((t) => t.name === "clear_group")!.annotations.readOnlyHint, false);
   });
 });

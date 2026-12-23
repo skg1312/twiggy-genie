@@ -8,6 +8,9 @@ import { ToolSteps } from "./ToolSteps";
 import { applyEvent, createEventDecoder, newTurn, type UiTurn } from "../lib/chat-events";
 import { isFinished, rupees } from "../lib/format";
 import { takeAsk } from "./handoff";
+import { describeGroup } from "../lib/group-text";
+import { joinTranscript, recognitionLang, shouldAutoSend, speakable } from "../lib/voice";
+import type { Guest } from "../lib/group";
 
 const SUGGESTIONS = [
   "Something spicy under \u20B9300 that arrives in 30 minutes",
@@ -30,6 +33,18 @@ export function ChatView() {
   const [turns, setTurns] = useState<UiTurn[]>([]);
   const [cart, setCart] = useState<CartView | null>(null);
   const [orders, setOrders] = useState<OrderTracking[]>([]);
+  const [group, setGroup] = useState<Guest[]>([]);
+  // voice: the browser listens and speaks; nothing is sent to our server or to a model
+  const [voiceIn, setVoiceIn] = useState(false);
+  const [voiceOut, setVoiceOut] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speakOn, setSpeakOn] = useState(false);
+  const [autoSend, setAutoSend] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recognitionRef = useRef<{ stop(): void } | null>(null);
+  const inputRef = useRef("");
+  const spokenRef = useRef<string>("");
+  const baselined = useRef(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
@@ -37,8 +52,8 @@ export function ChatView() {
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const refreshSide = useCallback(async () => {
-    const [c, o] = await Promise.all([api<{ cart: CartView }>("/api/cart"), api<{ orders: OrderTracking[] }>("/api/orders")]);
-    if (c.ok) setCart(c.data.cart);
+    const [c, o] = await Promise.all([api<{ cart: CartView; group?: Guest[] }>("/api/cart"), api<{ orders: OrderTracking[] }>("/api/orders")]);
+    if (c.ok) { setCart(c.data.cart); setGroup(c.data.group ?? []); }
     if (o.ok) setOrders(o.data.orders);
   }, []);
 
@@ -72,6 +87,7 @@ export function ChatView() {
     if (!message || busy) return;
     setBusy(true);
     setInput("");
+    window.speechSynthesis?.cancel();                      // stop reading the last reply when the person moves on
     const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setTurns((prev) => [...prev, newTurn(id, message)]);
     const patch = (fn: (t: UiTurn) => UiTurn) => setTurns((prev) => prev.map((t) => (t.id === id ? fn(t) : t)));
@@ -118,6 +134,67 @@ export function ChatView() {
     if (r.ok) setTurns([]);
   }
 
+  useEffect(() => { inputRef.current = input; }, [input]);
+
+  // Which voice features this browser has (Firefox has no speech recognition, for example).
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    setVoiceIn(Boolean(w.SpeechRecognition ?? w.webkitSpeechRecognition));
+    setVoiceOut("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined");
+    return () => { window.speechSynthesis?.cancel(); recognitionRef.current?.stop(); };
+  }, []);
+
+  // Read a new reply aloud when it finishes, if the person asked for that. The history shown when the page opens is never read.
+  useEffect(() => {
+    if (!ready) return;
+    const last = turns[turns.length - 1];
+    if (!baselined.current) { baselined.current = true; spokenRef.current = last?.id ?? ""; return; }
+    if (!speakOn || !last || last.status !== "done" || !last.text || spokenRef.current === last.id) return;
+    spokenRef.current = last.id;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(speakable(last.text));
+    u.lang = recognitionLang(navigator.language);
+    window.speechSynthesis.speak(u);
+  }, [turns, ready, speakOn]);
+
+  function toggleListening() {
+    if (listening) { recognitionRef.current?.stop(); return; }
+    const w = window as unknown as Record<string, unknown>;
+    const Recognition = (w.SpeechRecognition ?? w.webkitSpeechRecognition) as (new () => {
+      lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number; start(): void; stop(): void;
+      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: ((e: { error?: string }) => void) | null; onend: (() => void) | null;
+    }) | undefined;
+    if (!Recognition) return;
+    window.speechSynthesis?.cancel();
+    const rec = new Recognition();
+    rec.lang = recognitionLang(navigator.language);
+    rec.interimResults = false; rec.continuous = false; rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      const heard = e.results[0]?.[0]?.transcript ?? "";
+      const next = joinTranscript(inputRef.current, heard);
+      setInput(next);
+      if (shouldAutoSend(heard, autoSend)) void send(next);       // a spoken "yes" is never sent by itself: it waits for Send
+    };
+    rec.onerror = (e) => {
+      setListening(false);
+      setVoiceNote(e.error === "not-allowed" || e.error === "service-not-allowed" ? "The microphone is blocked. Allow it in your browser's address bar to use voice."
+        : e.error === "no-speech" ? "I did not hear anything. Try again."
+        : "Voice input stopped. You can type instead.");
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setVoiceNote(null);
+    setListening(true);
+    try { rec.start(); } catch { setListening(false); setVoiceNote("Voice input could not start. You can type instead."); }
+  }
+
+  async function endGroup() {
+    if (busy) return;
+    await api("/api/group", { method: "DELETE" });
+    void refreshSide();
+  }
+
   const cartCount = cart?.item_count ?? 0;
 
   return (
@@ -132,6 +209,13 @@ export function ChatView() {
             {turns.length > 0 && <button type="button" className="btn btn-quiet" onClick={newChat} disabled={busy}>New chat</button>}
           </div>
         </div>
+
+        {group.length > 0 && (
+          <p className="group-note" role="status">
+            {describeGroup(group)} Only dishes safe for everyone are offered.{" "}
+            <button type="button" className="link-button" onClick={endGroup} disabled={busy}>Just me</button>
+          </p>
+        )}
 
         <div className="messages">
           {ready && turns.length === 0 && (
@@ -165,9 +249,21 @@ export function ChatView() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(input); } }}
             />
+            {voiceIn && (
+              <button type="button" className={listening ? "btn mic mic-on" : "btn btn-quiet mic"} aria-pressed={listening} aria-label={listening ? "Stop listening" : "Speak your message"} onClick={toggleListening} disabled={busy}>
+                {listening ? "Listening" : "Speak"}
+              </button>
+            )}
             <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()}>Send</button>
           </form>
           <p className="composer-note">Genie always shows you the order and waits for your yes before it places anything.</p>
+          {(voiceIn || voiceOut) && (
+            <div className="voice-row">
+              {voiceOut && <label className="check"><input type="checkbox" checked={speakOn} onChange={(e) => { setSpeakOn(e.target.checked); if (!e.target.checked) window.speechSynthesis.cancel(); }} /> Read replies aloud</label>}
+              {voiceIn && <label className="check"><input type="checkbox" checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} /> Send when I stop speaking (a spoken yes always waits for Send)</label>}
+            </div>
+          )}
+          {voiceNote && <p className="composer-note" role="status">{voiceNote}</p>}
         </div>
       </section>
 

@@ -229,7 +229,7 @@ export async function placeOrder(
       [user.id, cart.restaurant!.id, confirmationId, JSON.stringify(snapshot), cart.total, cart.eta_minutes,
        shopper.lat, shopper.lng, deliveryLabel(user)]);
     await client.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
-    await client.query("UPDATE carts SET restaurant_id = NULL, updated_at = now() WHERE user_id = $1", [user.id]);
+    await client.query("UPDATE carts SET restaurant_id = NULL, guests = '[]'::jsonb, updated_at = now() WHERE user_id = $1", [user.id]);   // the group was for THIS order
     return { ok: true, data: inserted.rows[0].id as string };
   });
 

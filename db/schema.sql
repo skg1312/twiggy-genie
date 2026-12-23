@@ -180,3 +180,13 @@ CREATE TABLE IF NOT EXISTS admin_audit (
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit (created_at DESC);
+
+-- ---------------------------------------------------------------- group orders and preference memory
+
+-- The OTHER people an order is for (name, diet, allergies). Folded into the safety profile on every request.
+-- Cleared automatically when the order is placed.
+ALTER TABLE carts ADD COLUMN IF NOT EXISTS guests jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Preference memory is learned from past orders. It can be paused, and "forget" ignores everything before a moment.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_since   timestamptz;

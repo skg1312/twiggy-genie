@@ -22,11 +22,18 @@ import type { OrderPreview, OrderResult } from "./orders-db";
 import { ORDER_STATUSES, type OrderTracking } from "./orders";
 import { HIGH_VALUE_THRESHOLD } from "./guardrails";
 import { DIETS } from "./types";
+import { effectiveSafety, MAX_GUESTS, parseGuests, type Guest } from "./group";
 import type { User } from "./users";
 
 // ------------------------------------------------------------------ plumbing
 
-export interface ToolCaller { user: User; shopper: ShopperContext }
+export interface ToolCaller {
+  /** When ordering for a group this already carries the folded (strictest) diet and every allergy. */
+  user: User;
+  shopper: ShopperContext;
+  /** The host's OWN diet and allergies, and the guests, when a group is active. */
+  group?: { host: { diet: string; allergens: string[] }; guests: Guest[] } | null;
+}
 
 export type ToolOutcome<T> =
   | { ok: true; data: T }
@@ -44,6 +51,8 @@ export interface Services {
   placeOrder(user: User, shopper: ShopperContext, input: { confirmationId?: unknown; acknowledgeHighValue?: unknown }): Promise<OrderResult<OrderTracking>>;
   trackOrder(user: User, orderId?: unknown): Promise<OrderResult<OrderTracking>>;
   cancelOrder(user: User, orderId: unknown): Promise<OrderResult<OrderTracking>>;
+  setGroup(user: User, guests: Guest[]): Promise<void>;
+  clearGroup(user: User): Promise<void>;
 }
 
 export interface ToolAnnotations {
@@ -194,10 +203,20 @@ export const TrackingOutput = z.strictObject({
   simulation_speed: z.number(),
 });
 
+const GuestOut = z.strictObject({ name: z.string(), diet: z.enum(DIETS), allergens: z.array(z.string()) });
+
+export const GroupOutput = z.strictObject({
+  ordering_for: z.number().describe("How many people the order is for, including the user."),
+  guests: z.array(GuestOut),
+  restrictions: z.strictObject({ diet: z.enum(DIETS), allergens: z.array(z.string()) }).describe("The strictest diet and every allergy of everyone: what search and the cart now enforce."),
+  message: z.string(),
+});
+
 export const ProfileOutput = z.strictObject({
   name: z.string().nullable(),
   diet: z.enum(DIETS),
   allergens: z.array(z.string()),
+  group: z.array(GuestOut).describe("Other people this order is for, if any. Empty when ordering alone."),
   city: z.string(),
   address: z.string().nullable(),
   default_budget: z.number().nullable(),
@@ -208,6 +227,14 @@ export const ProfileOutput = z.strictObject({
 // ------------------------------------------------------------------ input schemas
 
 const NoInput = z.object({});
+
+const SetGroupInput = z.object({
+  guests: z.array(z.object({
+    name: z.string().max(60).nullish().describe("The person's name, if known."),
+    diet: z.string().min(1).max(40).describe("vegetarian, jain, eggetarian or non-vegetarian."),
+    allergens: z.array(z.string().max(40)).max(10).nullish().describe("Allergies: dairy, gluten, soy, peanut, tree nuts, egg, shellfish."),
+  })).min(1).max(MAX_GUESTS).describe("The OTHER people the order is for. Do not include the user."),
+});
 
 const SearchInput = z.object({
   cuisine: z.string().max(40).nullish().describe("Cuisine, e.g. 'North Indian', 'Chinese', 'Desserts'. Partial names work."),
@@ -270,10 +297,10 @@ export const TOOLS: ToolDef[] = [
     inputSchema: NoInput,
     outputSchema: ProfileOutput,
     annotations: READ_ONLY,
-    run: async (_s, { user }) => ({
+    run: async (_s, { user, group }) => ({
       ok: true,
       data: {
-        name: user.name, diet: user.diet, allergens: user.allergens, city: user.city,
+        name: user.name, diet: (group?.host.diet ?? user.diet) as User["diet"], allergens: group?.host.allergens ?? user.allergens, group: group?.guests ?? [], city: user.city,
         address: user.address_text, default_budget: user.default_budget,
         high_value_threshold: HIGH_VALUE_THRESHOLD,
         note: "Dishes that conflict with this diet or these allergens are never returned by search_restaurants and cannot be added to the cart.",
@@ -445,6 +472,46 @@ export const TOOLS: ToolDef[] = [
     outputSchema: TrackingOutput,
     annotations: { ...WRITES, destructiveHint: true },
     run: async (s, { user }, i) => fromOrder(await s.cancelOrder(user, i.order_id)),
+  }),
+
+  defineTool({
+    name: "set_group",
+    title: "Order for a group",
+    description:
+      "Use when the user is ordering for OTHER people too. List each other person with their diet and any allergies (do not list the user). " +
+      "From then on search_restaurants, menus and the cart only allow dishes that are safe for EVERYONE: the strictest diet and every allergy " +
+      "of every person. Replaces any earlier group. Never guess a person's allergies: ask the user. The group ends automatically when the " +
+      "order is placed, or with clear_group. A dish already in the cart that is not safe for the whole group will be flagged by view_cart.",
+    inputSchema: SetGroupInput,
+    outputSchema: GroupOutput,
+    annotations: { ...WRITES, idempotentHint: true },
+    run: async (s, { user, group }, i) => {
+      const parsed = parseGuests(i.guests.map((g) => ({ name: g.name ?? undefined, diet: g.diet, allergens: g.allergens ?? [] })));
+      if (!parsed.ok) return { ok: false, code: "INVALID_GUESTS", message: parsed.errors.join(" "), details: parsed.errors };
+      await s.setGroup(user, parsed.guests);
+      const host = group?.host ?? { diet: user.diet, allergens: user.allergens };
+      const eff = effectiveSafety(host as { diet: User["diet"]; allergens: string[] }, parsed.guests);
+      return { ok: true, data: {
+        ordering_for: parsed.guests.length + 1, guests: parsed.guests, restrictions: eff,
+        message: "Group saved. From now on only dishes that are safe for everyone are shown. Call view_cart: any dish already there that is not safe for the whole group must be removed.",
+      } };
+    },
+  }),
+
+  defineTool({
+    name: "clear_group",
+    title: "Stop ordering for a group",
+    description:
+      "Ends group ordering: search, menus and the cart go back to the signed-in user's own diet and allergies. " +
+      "Use when the user says the order is only for themselves after all. Placing an order also ends the group automatically.",
+    inputSchema: NoInput,
+    outputSchema: GroupOutput,
+    annotations: { ...WRITES, idempotentHint: true },
+    run: async (s, { user, group }) => {
+      await s.clearGroup(user);
+      const host = group?.host ?? { diet: user.diet, allergens: user.allergens };
+      return { ok: true, data: { ordering_for: 1, guests: [], restrictions: { diet: host.diet as User["diet"], allergens: host.allergens }, message: "The group was cleared. Orders are for the user alone again." } };
+    },
   }),
 ];
 

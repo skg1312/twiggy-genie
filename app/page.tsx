@@ -49,7 +49,7 @@ function Landing() {
 
         <section className="devs" aria-label="For developers">
           <h2>Use it from your own assistant</h2>
-          <p>Genie is built on an MCP server with eight ordering tools, so any MCP client can order too. Get a test token, then connect to the endpoint with it as a bearer token.</p>
+          <p>Genie is built on an MCP server with thirteen tools, so any MCP client can order too, even for a group. Get a test token, then connect to the endpoint with it as a bearer token.</p>
           <pre><code>{`POST /api/eval/token   {"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
 MCP endpoint           /mcp   (Streamable HTTP, Authorization: Bearer <token>)
 Tools                  search_restaurants, get_menu, add_to_cart, view_cart,

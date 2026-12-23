@@ -9,7 +9,7 @@ import { greeting, moodIdeas, profileSummary, reorderMessage, type DashboardStat
 import { isFinished, rupees, STATUS_LABEL } from "../lib/format";
 import { mealTime } from "../lib/meal-time";
 
-interface DashboardData { user: User; cart: CartView; orders: OrderTracking[]; stats: DashboardStats; live_tokens: number; mcp_url: string }
+interface DashboardData { user: User; cart: CartView; orders: OrderTracking[]; stats: DashboardStats; live_tokens: number; memory: { enabled: boolean; orders: number; lines: string[] }; mcp_url: string }
 interface NewToken { token: string; expires_at: string; mcp_url: string }
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
@@ -26,6 +26,36 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     <button type="button" className="btn btn-quiet" onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1800); }); }}>
       {done ? "Copied" : label}
     </button>
+  );
+}
+
+function MemoryCard({ memory, onChanged }: { memory: DashboardData["memory"]; onChanged: () => void }) {
+  async function act(action: "forget" | "pause" | "resume", question?: string) {
+    if (question && !window.confirm(question)) return;
+    await api("/api/memory", { method: "POST", body: { action } });
+    onChanged();
+  }
+  return (
+    <section className="card" aria-label="What Genie has learned">
+      <h2>What Genie has learned</h2>
+      {!memory.enabled ? (
+        <>
+          <p className="card-note">Learning is paused. Genie is not using your past orders.</p>
+          <div className="card-actions"><button type="button" className="btn btn-quiet" onClick={() => void act("resume")}>Turn learning back on</button></div>
+        </>
+      ) : memory.lines.length === 0 ? (
+        <p className="card-note">Nothing yet. Place an order and Genie starts to notice what you like.</p>
+      ) : (
+        <>
+          <ul className="learned">{memory.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+          <p className="card-note">Worked out from your own orders. Genie uses it only as a gentle default, never instead of what you ask or what you must avoid.</p>
+          <div className="card-actions">
+            <button type="button" className="btn btn-quiet" onClick={() => void act("forget", "Forget what Genie has learned so far? Your orders stay. Genie just starts fresh from now.")}>Forget this</button>
+            <button type="button" className="btn btn-quiet" onClick={() => void act("pause")}>Pause learning</button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -188,6 +218,7 @@ export function Dashboard() {
             )}
           </section>
 
+          <MemoryCard memory={data.memory} onChanged={() => void load()} />
           <AssistantCard data={data} onChanged={() => void load()} />
         </aside>
       </div>

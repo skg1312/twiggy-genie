@@ -33,6 +33,7 @@
         "admin:list": "tsx --env-file-if-exists=.env scripts/admin-grant.ts list",
         "smoke:admin": "tsx --env-file-if-exists=.env scripts/admin-smoke.ts",
         "smoke:dashboard": "tsx --env-file-if-exists=.env scripts/dashboard-smoke.ts",
+        "smoke:group": "tsx --env-file-if-exists=.env scripts/group-smoke.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

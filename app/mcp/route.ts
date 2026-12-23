@@ -8,6 +8,7 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { registerTwiggyTools, type ServerLike } from "../../src/lib/mcp-server";
+import { withGroupSafety } from "../../src/lib/group-db";
 import { findUserByToken } from "../../src/lib/users";
 
 export const runtime = "nodejs";
@@ -23,12 +24,14 @@ async function verifyToken(_req: Request, bearerToken?: string): Promise<AuthInf
   if (!bearerToken) return undefined;
   const user = await findUserByToken(bearerToken, "mcp");
   if (!user) return undefined;
+  // If this person is ordering for a group, every tool sees ONE profile that is safe for everyone.
+  const { user: effective, guests } = await withGroupSafety(user);
   return {
     token: bearerToken,
     clientId: user.id,
     scopes: ["twiggy:order"],
     expiresAt: Math.floor(Date.now() / 1000) + 3600, // we re-check the database on every request
-    extra: { user },
+    extra: { user: effective, group: guests.length > 0 ? { host: { diet: user.diet, allergens: user.allergens }, guests } : null },
   };
 }
 

@@ -11,7 +11,7 @@ flowchart LR
   subgraph "Next.js app on Vercel"
     UI[Pages and /api routes]
     CH["/api/chat: Genie agent<br/>(Gemini + gates + reply guard)"]
-    MCP["/mcp: MCP server<br/>11 typed tools, bearer token"]
+    MCP["/mcp: MCP server<br/>13 typed tools, bearer token"]
     SVC[Commerce services<br/>search, cart, orders, guardrails]
   end
   DB[(Postgres on Neon)]
@@ -45,6 +45,7 @@ It could have called the service functions in-process, which would save about 10
 |---|---|---|
 | A dish with the user's allergen, or that breaks their diet, never reaches the cart | `checkDish` in `guardrails.ts`, called by search (hides it), the cart (refuses it), the preview (rechecks) and `place_order` (rechecks inside the transaction) | Exhaustive: every diet x allergen x dish; every city; the database demos; the eval reads the real cart and orders and re-checks every dish |
 | `place_order` needs a valid confirmation id | `validateConfirmation` and the transaction in `orders-db.ts`: one user, single use, 10-minute expiry, bound to the cart contents | Unit tests for every failure; a 5-way simultaneous attempt yields one order |
+| Ordering for a group only ever shows and accepts dishes safe for EVERYONE | `effectiveSafety` in `group.ts` folds the strictest diet and every allergy into the one profile that every search, cart change, preview and order already checks | An exhaustive test: over 3 million checks across every dish, the folded profile allows a dish exactly when every member would; the group smoke test through a real token |
 | A plain "yes" to the summary places the order, whatever the model does | `decideQuickConfirm` and the fast path in `genie.ts`; strict word list, only right after a summary | Unit tests for what counts as a yes and what does not; the chat smoke test |
 | The user must have seen the summary before an order is placed | `mustWaitForUser` in `genie.ts`: a confirmation created during the current turn is refused | Unit tests; the conversation checks require a preview in an earlier turn |
 | Above Rs 2,000 the user is asked again | Server: `acknowledge_high_value` is required. Agent: the user must reply twice before it can be sent (`highValueDecision` and `markHighValuePrompted`) | Unit tests; conversation 16 (10 x Paneer Butter Masala) passed 3 of 3 runs |
@@ -86,6 +87,14 @@ Defined in `db/schema.sql`.
 
 `/admin` and `/api/admin/*` (`src/lib/admin.ts`). It is an ordinary part of the same app with three extra rules: admin status lives in `users.is_admin` and can only be set by `scripts/admin-grant.ts` (a command with database access, never the web); every request re-reads that flag from the database, so revoking is instant; and everything an admin looks at that is private, or changes, is written to `admin_audit`. Queries list their columns explicitly, so no password or token hash can leak, and the actions are a short fixed list (cancel an order under the normal rules, end a person's sessions, clear a chat). There is intentionally no way to delete users, change passwords, or sign in as someone.
 
+## Group orders, preference memory and voice
+
+**Group orders** add no second set of rules. The host names the other people (`set_group`); `app/mcp/route.ts` folds them into the host's profile once per request (strictest diet wins, every allergy is added), so the search, the cart, the preview and the order all enforce the group with the checks they already had. Diets nest (Jain allows a subset of vegetarian, which allows a subset of eggetarian, which allows a subset of non-vegetarian), which is what makes the fold exact. Guests are validated like a real profile: an unknown diet or allergy is refused, never guessed. The group is stored on the cart row and cleared in the same transaction that places the order.
+
+**Preference memory** is computed by code from the orders table (`memory.ts`), not remembered by a model, so it is exact and can be shown to the person. A habit needs two orders, and a favourite must appear in two different orders, so one big order cannot fake a taste. It reaches the agent as soft defaults in its per-turn state (rule 12), and the person can pause it or make Genie forget it from the dashboard (`forget` moves a cut-off date; orders are never deleted).
+
+**Voice** is entirely in the browser (its own speech recognition and speech synthesis): no audio reaches our server or the model, so it costs no quota. The one rule that matters is in `voice.ts`: a spoken "yes" is never sent automatically, because a mis-heard word must not be able to place an order.
+
 ## Simulation
 
 There is no background worker. An order's status is a pure function of its placement time, its quoted ETA and `SIM_SPEED`, so it is deterministic, needs no queue on a serverless host, and can be unit tested for any timing. Delivery distance is the straight-line distance at 25 km/h on top of preparation time. Cancelling is allowed until the rider picks the order up.
@@ -102,7 +111,7 @@ There is no background worker. An order's status is a pure function of its place
 
 ## How it is tested
 
-Unit tests cover the rules (441 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
+Unit tests cover the rules (494 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
 
 ## Trade-offs I chose
 

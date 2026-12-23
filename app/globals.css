@@ -268,3 +268,16 @@ fieldset legend { margin-bottom: 10px; }
 .field-label { font-weight: 600; margin: 12px 0 4px; }
 .token-box { margin: 0; padding: 10px 12px; background: var(--ink); color: #f6f2e8; border-radius: 6px; font-size: 0.8125rem; overflow-x: auto; }
 @media (max-width: 880px) { .dash { padding: 4px 16px 60px; } .dash-grid { grid-template-columns: minmax(0, 1fr); } .mood { flex-direction: column; } }
+
+/* ---- group note and learned preferences ---- */
+.group-note { margin: 0 0 12px; padding: 10px 14px; background: var(--kokum-wash); color: var(--kokum-deep); border-radius: 6px; font-size: 0.9375rem; }
+.link-button { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.learned { margin: 0 0 8px; padding-left: 1.1em; }
+.learned li { margin: 4px 0; }
+
+/* ---- voice ---- */
+.mic { min-width: 92px; }
+.mic-on { background: var(--kokum); color: #fff; border-color: var(--kokum); animation: mic-pulse 1.4s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 6px rgba(142, 35, 71, 0.18); } }
+@media (prefers-reduced-motion: reduce) { .mic-on { animation: none; } }
+.voice-row { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 8px; font-size: 0.875rem; color: var(--ink-2); }

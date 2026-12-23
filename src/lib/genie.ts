@@ -17,6 +17,8 @@ import { generateText, isStepCount, type ModelMessage } from "ai";
 import { query } from "./db";
 import { loadCartRows } from "./cart-db";
 import { cartHash, HIGH_VALUE_THRESHOLD } from "./guardrails";
+import { loadGuests } from "./group-db";
+import { loadMemory } from "./memory-db";
 import { listOrders } from "./orders-db";
 import {
   askAgainReply, decideQuickConfirm, isHinglishYes, parseToolJson, placedReply, previousTurnSummary, type PlacedOrder,
@@ -256,6 +258,8 @@ export async function runGenieTurn(args: {
       statedAmount: extractStatedAmount(userMessages),
       localTime: mealTime(new Date()),
       recentOrder: await latestOrder(args.user),
+      group: await loadGuests(args.user.id).catch(() => []),                                         // a failure here must never break the chat
+      preferences: (await loadMemory(args.user.id).catch(() => ({ preferences: null }))).preferences,
     };
 
     // A plain "yes" to the order summary is handled by code: placing the order is the most important step in

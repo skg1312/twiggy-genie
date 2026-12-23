@@ -508,6 +508,10 @@ async function main() {
     await commandStep("Black-box dashboard and assistant-connection test (limits, revoking)", `npm run smoke:dashboard -- ${BASE}`, 300_000, (out) => judgeSmoke(out));
   } else steps.push(skipped("Black-box dashboard test", "--skip-auth"));
 
+  if (!opt["skip-auth"]) {
+    await commandStep("Black-box group-orders and preference-memory test (the group is enforced through a real token)", `npm run smoke:group -- ${BASE}`, 300_000, (out) => judgeSmoke(out));
+  } else steps.push(skipped("Black-box group and memory test", "--skip-auth"));
+
   if (!opt["skip-genie"] && !opt["skip-auth"]) {
     await commandStep("Black-box chat smoke test (streaming, history, ordering through the web chat)", `npm run smoke:chat -- ${BASE}`, 420_000, (out) => judgeSmoke(out));
   }

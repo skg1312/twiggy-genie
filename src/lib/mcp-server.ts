@@ -10,11 +10,15 @@ import { fetchMenu, searchRestaurants } from "./catalog-db";
 import { addToCart, clearCart, getCart, updateCartItem } from "./cart-db";
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from "./orders-db";
 import type { ShopperContext } from "./catalog";
+import { clearGuests, saveGuests } from "./group-db";
+import type { Guest } from "./group";
 import { TOOLS, type Services, type ToolCaller } from "./mcp-tools";
 
 export const realServices: Services = {
   searchRestaurants, fetchMenu, getCart, addToCart, updateCartItem, clearCart,
   previewOrder, placeOrder, trackOrder, cancelOrder,
+  setGroup: (user, guests) => saveGuests(user.id, guests),
+  clearGroup: (user) => clearGuests(user.id),
 };
 
 export interface McpDeps {
@@ -58,7 +62,8 @@ export async function callerFromContext(ctx: unknown, deps: McpDeps): Promise<To
   const authInfo = (ctx as { http?: { authInfo?: { extra?: Record<string, unknown> } } } | undefined)?.http?.authInfo;
   const user = authInfo?.extra?.user as User | undefined;
   if (!user || typeof user.id !== "string") return null;
-  return { user, shopper: await deps.shopperFor(user) };
+  const group = (authInfo?.extra?.group ?? null) as { host: { diet: string; allergens: string[] }; guests: Guest[] } | null;
+  return { user, shopper: await deps.shopperFor(user), group };
 }
 
 // ------------------------------------------------------------------ registration

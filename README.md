@@ -42,7 +42,7 @@ curl -s -X POST https://twiggy-genie-ruddy.vercel.app/api/eval/token -H 'content
 
 ### The tools
 
-`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order` (returns a confirmation id), `place_order` (needs a valid, unexpired confirmation id), `track_order`, `cancel_order`. Three more help an agent edit: `update_cart_item`, `clear_cart`, `get_profile`. Every tool has typed input and output schemas.
+`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order` (returns a confirmation id), `place_order` (needs a valid, unexpired confirmation id), `track_order`, `cancel_order`. Five more help an agent edit and understand the person: `update_cart_item`, `clear_cart`, `get_profile`, and `set_group` and `clear_group` for ordering for several people. Every tool has typed input and output schemas.
 
 ## What is built
 
@@ -56,11 +56,12 @@ curl -s -X POST https://twiggy-genie-ruddy.vercel.app/api/eval/token -H 'content
 | M5 Guardrails in code | Done | See the table in [ARCHITECTURE.md](ARCHITECTURE.md#guardrails-and-where-each-one-lives). |
 | M6 Eval script | Done | `npm run eval`. Results below. |
 | G1 Streaming with tool trace | Done | Each tool call appears live while Genie works. The reply is checked first and then streamed in small pieces, so a bad reply is never shown and then taken back. |
-| G2 Preference memory | **Not done** | The profile persists; nothing is learned from past orders. |
+| G2 Preference memory | Done | Genie learns from your own past orders: usual cuisines, spice level, typical spend and your "usual" dishes. It is worked out by code from the orders table, never remembered by a model. It needs at least two orders, only counts a favourite that appears in two different orders, and is used only as a gentle default (never instead of what you ask or what you must avoid). You can see it on your dashboard, pause it, or make Genie forget it. |
 | G3 Live order tracking | Done | The order slip beside the chat refreshes every 4 seconds; `track_order` answers in chat. |
 | Bonus: Hinglish | Done | Replies in Hinglish when the user writes Hinglish, English otherwise (checked automatically). |
 | Bonus: time-of-day suggestions | Done | Genie knows the meal time in India and tailors its follow-up question. |
-| Bonus: voice, group orders | **Not done** | |
+| Bonus: voice | Done, in browsers that support it | Press Speak to dictate a message, and tick "Read replies aloud". It uses the browser's own speech tools, so nothing is sent to our server or the AI model. A spoken "yes" is never sent automatically: a confirmation always waits for you to press Send. Browsers without speech recognition (for example Firefox) simply do not show the Speak button. |
+| Bonus: group orders | Done | Tell Genie you are ordering for others ("for me, Ravi who is Jain, and Meera who is allergic to peanuts") and it only offers dishes safe for everyone: the strictest diet and every allergy of every person are applied to every search, cart change, preview and order. You name the other people; it is not a shared cart that friends join. The group ends when the order is placed, or with "just me". |
 
 ## Admin console
 
@@ -110,10 +111,11 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 441 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm test` | 494 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
 | `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 23 scripted conversations judged against the database. |
 | `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
 | `npm run smoke:dashboard -- <url>` | The home page's data and the assistant-connection tokens: who may make them, the limit of five (including eight clicks at once), and revoking. |
+| `npm run smoke:group -- <url>` | Group orders and preference memory through a real token: the group is enforced in search, the cart and orders, and ends when the order is placed. |
 | `npm run smoke:admin -- <url>` | The admin console as an outsider, an ordinary user and an admin; creates and deletes its own accounts. |
 | `npm run eval` | The official evaluation above. It saves progress after every intent; if the model's free-tier quota runs out, continue later with `npm run eval -- --resume`. |
 
@@ -131,6 +133,7 @@ tests/          Unit tests
 
 ## Known limitations
 
+- Voice depends on the browser. I tested the logic (what is spoken, when a message may be sent) with unit tests; the browser speech tools themselves I could only check by hand.
 - `POST /api/eval/token` is public by design (the graders need it). It is validated strictly, size-limited, rate-limited to 300 new users a minute, and test users are deleted after 7 days.
 - Delivery is simulated (sped up by `SIM_SPEED`); there are no real payments or riders.
 - Ordering across cities is allowed with a warning, not blocked.
@@ -140,9 +143,29 @@ tests/          Unit tests
 
 ## AI usage log
 
-I built this project solo and used AI assistance throughout, as the challenge allows.
+I built this solo and used AI throughout, as the rules allow. This log says where AI helped, where I checked it, and where I did not use it.
 
-- **Claude (Anthropic)** worked as my pair programmer in a long chat. It proposed the architecture, wrote most of the code and the tests, and wrote the test and eval tooling. I chose the scope and the stack, set up the Neon, Vercel and GitHub accounts, ran every command on my own machine, reported results back, and decided what to change. When a test or a report exposed a problem, we fixed it and re-ran the checks; the history in `git log` shows that sequence.
-- **Gemini** (via the Vercel AI SDK) is the model inside the Genie agent, not a coding tool.
-- Decisions I made or confirmed: TypeScript on Next.js with Neon Postgres; custom authentication instead of a hosted service; keeping the safety rules in server code; testing against the database as ground truth; stopping tuning once behaviour was stable and moving on to the website and the documents.
-- I read and can explain the code. Anything in the walkthrough I cannot explain, I will say so.
+### Where AI helped
+
+- **Claude (Anthropic)**, in one long chat, as a pair programmer. It proposed the architecture and wrote most of the code and the tests: the commerce rules, the MCP server, the Genie agent, the website, the admin console and the dashboard, plus the test and evaluation tooling and these documents.
+- **Gemini**, through the Vercel AI SDK, is the model inside the Genie agent. It is part of the product, not a coding tool.
+
+### Where I checked it
+
+- Every change ran on my own machine (type check and the unit tests) before I pushed it. After each deploy I ran `npm run check:all` against the live site and read the reports myself: HTTP security probes, database race tests, black-box smoke tests and scripted conversations.
+- The tests judge the agent by the **database** (what is really in the cart and in the orders), not by what the AI says it did.
+- Problems that these checks found in AI-written code, each fixed and kept as a regression test:
+  - After "yes", Genie re-previewed instead of placing the order. In AI SDK 7 `result.response` holds only the last step, so the confirmation id was lost from the history.
+  - Genie offered restaurants that do not exist. Replies are now checked against the dataset, and search returns real alternatives.
+  - A Rs 4,090 order was placed after one "yes", because "ask again above Rs 2,000" lived only in the prompt. It is now enforced in code.
+  - The profile's default budget leaked into searches as if I had asked for it.
+  - A weaker fallback model sometimes did not place the order after "yes". A plain "yes" to a summary is now handled by code.
+- I did not take AI claims on trust. I chose the model by benchmark (`scripts/gemini-bench.ts`). When I wondered about switching to Groq, I measured one turn (about 24,000 tokens) against Groq's free limits and kept Gemini. I check quotas with `npm run quota:check`.
+
+### Where I did not use AI
+
+- Creating and configuring the accounts and secrets: Neon, Vercel, GitHub and Google AI Studio. Deploying, and keeping the live link up.
+- Deciding what to build and what to leave out: safety rules in server code, not prompts; no user deletion or impersonation in the admin console; group orders are one person naming the others, not a shared cart that friends join.
+- Running every check, reading the results, and deciding when to stop tuning and move on.
+
+I can explain the code. For anything in the walkthrough I cannot explain, I will say so.
