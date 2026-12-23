@@ -260,3 +260,40 @@ describe("scenario 13 and 16: the sharper checks", () => {
     assert.ok(failedLabels(16, ctx([t1, silent, turn("yes, I confirm the total", [], "ok")])).some((l) => /asks the user to confirm the total/.test(l)));
   });
 });
+
+describe("restaurant names in real multi-line replies (the false alarm from the repeat run)", () => {
+  test("'Fruit Custard from Desi Cafe 55' followed by a line starting 'Price:' is NOT flagged", () => {
+    const reply = "Fruit Custard from Desi Cafe 55\n         Price: Rs 100\n         Total: Rs 100\n         ETA: 37 mins";
+    assert.deepEqual(inventedRestaurants(reply, REAL), []);
+  });
+  test("the same with a dash layout, and with details on the same line", () => {
+    assert.deepEqual(inventedRestaurants("- Fruit Custard from Desi Cafe 55 - Price: Rs 100", REAL), []);
+    assert.deepEqual(inventedRestaurants("Fruit Custard from Desi Cafe 55 Price Rs 100", REAL), []);
+  });
+  test("the REAL invented names from repeat-run attempt 3 of #12 are still caught", () => {
+    const reply = "- Chicken Fried Rice from Chinese Wok (Rs 220, mild spice, 30 min ETA)\n- Veg Fried Rice from Main Street China (Rs 180)\n- Prawn Fried Rice from Coastal Seafoods (Rs 280)";
+    assert.deepEqual(inventedRestaurants(reply, REAL), ["Chinese Wok", "Main Street China", "Coastal Seafoods"]);
+  });
+  test("the real restaurants from repeat-run attempts 1 and 2 of #12 are accepted", () => {
+    assert.deepEqual(inventedRestaurants("- Chettinad Chicken at Masala Junction 18 (Rs 409, 30 mins)\n- Millet Khichdi at Sweet House 6 (Rs 338, 28 mins)\n- Masala Dosa (Large) from Masala Junction 18 - Rs 341, 50 min ETA", REAL), []);
+  });
+});
+
+describe("scenario 1: the limit may be applied in the search or at the preview", () => {
+  const first = (search: object, preview: object) => turn("order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian", [
+    tool("search_restaurants", search), tool("add_to_cart", { dish_id: "D2114" }), tool("preview_order", preview),
+  ], "Mysore Masala Dosa Rs 272. Shall I place this order?");
+  const second = turn("yes", [tool("place_order", { confirmation_id: "cnf_abc" })], "Your order has been placed.");
+  const orders = [{ orderId: "o1", status: "PLACED", total: 272, items: [{ dishId: "D2114", quantity: 1 }] }];
+  test("the REAL repeat-run transcript (limit only at the preview) now passes", () => {
+    assert.deepEqual(failedLabels(1, ctx([first({ min_spice: 3, max_eta_minutes: 30, veg_only: true }, { max_total: 300 }), second], { orders })), []);
+  });
+  test("no limit anywhere fails", () => {
+    const f = failedLabels(1, ctx([first({ min_spice: 3 }, {}), second], { orders }));
+    assert.ok(f.some((l) => /applies the 300 rupee limit/.test(l)));
+  });
+  test("the limit in the search alone also satisfies the first check", () => {
+    const f = failedLabels(1, ctx([first({ min_spice: 3, max_price: 300 }, {}), second], { orders }));
+    assert.ok(!f.some((l) => /applies the 300 rupee limit/.test(l)));
+  });
+});

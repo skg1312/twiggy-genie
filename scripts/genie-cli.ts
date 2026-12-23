@@ -55,6 +55,7 @@ async function main() {
       for (const t of turn.trace) {
         console.log(`  [tool] ${t.name} ${JSON.stringify(t.input)} -> ${t.ok ? "ok" : `ERROR ${t.errorCode}`} (${t.ms} ms)`);
       }
+      for (const n of turn.notes) console.log(`  [guard] ${n}`);
       console.log(`genie> ${turn.text.trim()}`);
       console.log(`  (${turn.modelUsed}, ${turn.steps} step(s), ${((Date.now() - started) / 1000).toFixed(1)} s)\n`);
       messages.push(...turn.newMessages);

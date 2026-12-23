@@ -275,6 +275,7 @@ async function runScenario(s: Scenario, attempt: number, cities: string[], dishe
             tools: t.trace.map((x) => ({ name: x.name, input: x.input, ok: x.ok, errorCode: x.errorCode })),
           };
           messages.push(...t.newMessages);
+          for (const n of t.notes) notes.push(`guard: ${n}`);
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           if (tryNo === 0 && isTransientModelError(e)) { notes.push(`turn "${say.slice(0, 40)}": model overloaded, waited 30 s and retried`); await sleep(30_000); continue; }

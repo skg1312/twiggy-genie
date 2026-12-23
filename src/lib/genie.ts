@@ -1,11 +1,15 @@
 /**
  * The Genie agent: Gemini + the Twiggy MCP tools, over HTTP, exactly like an outside client.
  *
- * This is the ONLY file that touches the AI SDK. It does four things:
+ * This is the ONLY file that touches the AI SDK. It does these things:
  *   1. connects to /mcp with the user's bearer token and loads the tools,
  *   2. wraps every tool so each call is traced and counted,
- *   3. wraps place_order with the "user must have seen the preview" gate (code, not prompt),
- *   4. runs a turn, falling back to a second model if the first is overloaded.
+ *   3. enforces rules in CODE, whatever the model decides:
+ *        - place_order only for a preview the user has already SEEN (an earlier turn),
+ *        - a large order needs the user to reply TWICE before it can be placed,
+ *        - a budget limit (max_total) the user never stated is removed,
+ *   4. rewrites a reply that names restaurants that do not exist,
+ *   5. runs a turn, falling back to a second model if the first is overloaded.
  */
 import { google } from "@ai-sdk/google";
 import { createMCPClient } from "@ai-sdk/mcp";
@@ -13,11 +17,14 @@ import { generateText, isStepCount, type ModelMessage } from "ai";
 import { query } from "./db";
 import { loadCartRows } from "./cart-db";
 import { cartHash } from "./guardrails";
-import { buildGenieInstructions, extractStatedAmount, genieModelNames, userTexts, type GenieState } from "./genie-prompt";
+import {
+  buildGenieInstructions, dropFinalAssistantText, extractStatedAmount, genieModelNames, userTexts, type GenieState,
+} from "./genie-prompt";
 import {
   HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED, highValueDecision,
-  isTransientModelError, mustWaitForUser, toolErrorCode, USER_CONFIRMATION_MESSAGE,
+  isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE,
 } from "./genie-gate";
+import { inventedRestaurants } from "./reply-guards";
 import type { User } from "./users";
 
 export interface ToolTraceEntry {
@@ -33,10 +40,15 @@ export interface GenieSession {
   turnStartedAt: Date;
   tools: Record<string, unknown>;
   trace: ToolTraceEntry[];
+  /** Things the code corrected during the turn, for the logs and the test reports. */
+  notes: string[];
   /** How many tool calls actually reached the server (blocked ones do not count). */
   executedCalls(): number;
   close(): Promise<void>;
 }
+
+/** Tools the agent does not need: the profile is already in its instructions, and calling it only wastes a step. */
+const HIDDEN_TOOLS = new Set(["get_profile"]);
 
 /** "Now" according to the database, so it compares fairly with created_at timestamps. */
 async function databaseNow(): Promise<Date> {
@@ -59,19 +71,38 @@ async function previewInfo(userId: string, confirmationId: unknown): Promise<Pre
   } : null;
 }
 
-export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string; userId: string }): Promise<GenieSession> {
+/**
+ * Call at the END of every turn. A large-order preview that the user has seen (created before this
+ * turn began) and has now replied to once is marked, so the NEXT turn may place it. This is what
+ * makes "ask again above Rs 2000" real: the user must reply to the preview, and then reply again.
+ */
+export async function markHighValuePrompted(userId: string, turnStartedAt: Date): Promise<void> {
+  await query(
+    `UPDATE order_confirmations SET ack_prompted_at = now()
+      WHERE user_id = $1 AND used_at IS NULL AND requires_high_value_ack = true
+        AND ack_prompted_at IS NULL AND created_at < $2`,
+    [userId, turnStartedAt]);
+}
+
+export async function openGenieSession(opts: {
+  mcpUrl: string; mcpToken: string; userId: string;
+  /** The user's own messages so far, used to tell a stated budget from an invented one. */
+  userMessages: string[];
+}): Promise<GenieSession> {
   const turnStartedAt = await databaseNow();
   const client = await createMCPClient({
     transport: { type: "http", url: opts.mcpUrl, headers: { Authorization: `Bearer ${opts.mcpToken}` } },
   });
 
   const trace: ToolTraceEntry[] = [];
+  const notes: string[] = [];
   let executed = 0;
   const tools: Record<string, unknown> = {};
 
   try {
     const raw = (await client.tools()) as Record<string, any>;
     for (const [name, original] of Object.entries(raw)) {
+      if (HIDDEN_TOOLS.has(name)) continue;
       tools[name] = {
         ...original,
         execute: async (input: any, options: unknown) => {
@@ -82,6 +113,14 @@ export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string;
             trace.push({ name, input, ok, errorCode, ms: Date.now() - started });
           };
           try {
+            if (name === "preview_order") {
+              // A budget limit the user never stated (typically the profile's default) is removed.
+              const fixed = removeInventedBudget(input, opts.userMessages);
+              if (fixed.removed !== null) {
+                notes.push(`removed an invented budget limit (max_total ${fixed.removed}) from preview_order: the user never said that amount`);
+                input = fixed.input;
+              }
+            }
             if (name === "place_order") {
               const info = await previewInfo(opts.userId, input?.confirmation_id);
               // Gate 1: the user must have SEEN the preview (it must come from an earlier turn).
@@ -89,13 +128,8 @@ export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string;
                 record(false, "USER_CONFIRMATION_REQUIRED");
                 throw new Error(USER_CONFIRMATION_MESSAGE);
               }
-              // Gate 2: a large order needs the user to confirm the total a SECOND time, in a later turn.
+              // Gate 2: a large order needs the user to reply a SECOND time, in a later turn.
               if (info && highValueDecision({ requiresHighValueAck: info.requiresHighValueAck, ackPromptedAt: info.ackPromptedAt, turnStartedAt }) === "ask-user") {
-                if (info.ackPromptedAt === null) {
-                  await query(
-                    "UPDATE order_confirmations SET ack_prompted_at = now() WHERE id = $1 AND user_id = $2 AND ack_prompted_at IS NULL",
-                    [input.confirmation_id, opts.userId]);
-                }
                 record(false, HIGH_VALUE_RECONFIRMATION_REQUIRED);
                 throw new Error(HIGH_VALUE_RECONFIRMATION_MESSAGE);
               }
@@ -117,7 +151,7 @@ export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string;
     throw e;
   }
 
-  return { turnStartedAt, tools, trace, executedCalls: () => executed, close: () => client.close() };
+  return { turnStartedAt, tools, trace, notes, executedCalls: () => executed, close: () => client.close() };
 }
 
 /**
@@ -156,18 +190,27 @@ export async function loadGenieState(userId: string, turnStartedAt: Date): Promi
   };
 }
 
+/** Every real restaurant name, loaded once. Used to catch replies that name restaurants that do not exist. */
+let restaurantNames: string[] | null = null;
+async function knownRestaurantNames(): Promise<string[]> {
+  if (!restaurantNames) restaurantNames = (await query<{ name: string }>("SELECT name FROM restaurants")).map((r) => r.name);
+  return restaurantNames;
+}
+
 export interface GenieTurnResult {
   text: string;
   /** Append these to the conversation so the next turn remembers this one. */
   newMessages: ModelMessage[];
   trace: ToolTraceEntry[];
+  /** Things the code corrected (an invented budget removed, a reply rewritten), for logs and reports. */
+  notes: string[];
   modelUsed: string;
   steps: number;
 }
 
 /**
  * One user turn, run to completion (no streaming). Used by the terminal chat and the eval
- * script. The web route streams instead, but builds the same instructions, tools and gate.
+ * script. The web route streams instead, but builds the same instructions, tools and gates.
  */
 export async function runGenieTurn(args: {
   user: User;
@@ -177,17 +220,18 @@ export async function runGenieTurn(args: {
   maxSteps?: number;
 }): Promise<GenieTurnResult> {
   const names = genieModelNames();
-  const session = await openGenieSession({ mcpUrl: args.mcpUrl, mcpToken: args.mcpToken, userId: args.user.id });
+  const userMessages = userTexts(args.messages);
+  const session = await openGenieSession({ mcpUrl: args.mcpUrl, mcpToken: args.mcpToken, userId: args.user.id, userMessages });
   try {
     const state: GenieState = {
       ...(await loadGenieState(args.user.id, session.turnStartedAt)),
-      statedAmount: extractStatedAmount(userTexts(args.messages)),
+      statedAmount: extractStatedAmount(userMessages),
     };
     const instructions = buildGenieInstructions(args.user, state);
-    const attempt = (modelId: string) => generateText({
+    const attempt = (modelId: string, messages: ModelMessage[] = args.messages) => generateText({
       model: google(modelId),
       instructions,
-      messages: args.messages,
+      messages,
       tools: session.tools as any,
       stopWhen: isStepCount(args.maxSteps ?? 10),
     });
@@ -207,12 +251,41 @@ export async function runGenieTurn(args: {
       }
     }
 
+    // ALL messages this turn produced (tool calls and results of every step), not just the last
+    // step's: in AI SDK 7, result.response is final-step only.
+    let text = result.text;
+    let newMessages = result.responseMessages as ModelMessage[];
+
+    // Reply guard: a reply that names a restaurant that does not exist is never shown. The model is
+    // asked once to rewrite it using only what the tools returned.
+    const known = await knownRestaurantNames();
+    const invented = inventedRestaurants(text, known);
+    if (invented.length > 0) {
+      session.notes.push(`reply named restaurants that do not exist (${invented.join(", ")}); the model was asked to rewrite it`);
+      try {
+        const correction: ModelMessage = {
+          role: "user",
+          content: `System correction: your previous reply named restaurants that do not exist (${invented.join(", ")}). ` +
+            "Rewrite it using ONLY restaurants and dishes returned by tools in this conversation. " +
+            "If you have not searched yet, call search_restaurants first and use its \"restaurants\" or \"suggestions\".",
+        };
+        const retry = await attempt(modelUsed, [...args.messages, ...newMessages, correction]);
+        const stillInvented = inventedRestaurants(retry.text, known);
+        if (stillInvented.length > 0) session.notes.push(`the rewrite still named: ${stillInvented.join(", ")}`);
+        text = retry.text;
+        newMessages = [...dropFinalAssistantText(newMessages), ...(retry.responseMessages as ModelMessage[])];
+      } catch {
+        session.notes.push("the rewrite failed; the original reply was kept");
+      }
+    }
+
+    await markHighValuePrompted(args.user.id, session.turnStartedAt);
+
     return {
-      text: result.text,
-      // ALL messages this turn produced (tool calls and results of every step), not just the last
-      // step's: in AI SDK 7, result.response is final-step only.
-      newMessages: result.responseMessages as ModelMessage[],
+      text,
+      newMessages,
       trace: session.trace,
+      notes: session.notes,
       modelUsed,
       steps: result.steps?.length ?? 1,
     };

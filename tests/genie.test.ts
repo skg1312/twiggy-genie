@@ -1,9 +1,9 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { buildGenieInstructions, cleanForPrompt, extractStatedAmount, genieModelNames, renderState, userTexts, type GenieState } from "../src/lib/genie-prompt";
+import { buildGenieInstructions, cleanForPrompt, dropFinalAssistantText, extractStatedAmount, genieModelNames, renderState, userTexts, type GenieState } from "../src/lib/genie-prompt";
 import {
   highValueDecision, HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED,
-  isTransientModelError, mustWaitForUser, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
+  isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
 } from "../src/lib/genie-gate";
 import { HIGH_VALUE_THRESHOLD } from "../src/lib/guardrails";
 
@@ -161,9 +161,10 @@ describe("current state given to the model every turn", () => {
     assert.match(t, /SECOND confirmation/);
     assert.doesNotMatch(t, /acknowledge_high_value=true/, "must not hand the model the flag before the second confirmation");
   });
-  test("once the user was asked to re-confirm, the state tells the model to place with the acknowledgement if they confirm", () => {
+  test("once the user has replied since the preview, the state tells the model to place with the acknowledgement if they confirm", () => {
     const t = renderState({ ...pending, pendingPreview: { ...pending.pendingPreview!, total: 2058, requiresHighValueAck: true, awaitingHighValueConfirmation: true } });
-    assert.match(t, /already asked the user to confirm this exact total/);
+    assert.match(t, /already replied once since this total was shown/);
+    assert.match(t, /confirms this exact total of Rs 2058/);
     assert.match(t, /acknowledge_high_value=true/);
     assert.match(t, /EXACTLY this confirmation_id/);
   });
@@ -231,8 +232,8 @@ describe("the amount limit the user stated (found by code, from the user's own w
   test("the reminder appears in the state, and offers both readings (whole order or per dish)", () => {
     const t = renderState({ cart: null, pendingPreview: null, statedAmount: 300 });
     assert.match(t, /amount limit of Rs 300/);
-    assert.match(t, /max_total=300 on EVERY preview_order/);
-    assert.match(t, /per-dish price limit, use max_price=300/);
+    assert.match(t, /ALWAYS use max_price=300 in your searches/);
+    assert.match(t, /also pass max_total=300 on EVERY preview_order/);
     assert.doesNotMatch(renderState({ cart: null, pendingPreview: null, statedAmount: null }), /amount limit/);
   });
 });
@@ -279,5 +280,56 @@ describe("the instructions fix the language and honesty problems seen in testing
   test("the query filter matches dish names only; categories use cuisine", () => {
     assert.match(t, /"query" matches words in dish NAMES only/);
     assert.match(t, /use the cuisine filter/);
+  });
+});
+
+describe("a budget limit the user never stated is removed (the profile default must not leak in)", () => {
+  test("max_total that appears nowhere in the user's words is removed, everything else is kept", () => {
+    const r = removeInventedBudget({ max_total: 5000, other: 1 }, ["order 10 Paneer Butter Masala Regular"]);
+    assert.equal(r.removed, 5000);
+    assert.deepEqual(r.input, { other: 1 });
+  });
+  test("a stated limit is NEVER removed, whatever the phrasing", () => {
+    for (const said of ["under 300", "I have 300 rupees", "budget Rs.300", "300 ke andar", "make it 300 max"]) {
+      const r = removeInventedBudget({ max_total: 300 }, [said]);
+      assert.equal(r.removed, null, said);
+      assert.deepEqual(r.input, { max_total: 300 });
+    }
+  });
+  test("a limit stated in an EARLIER message still counts", () => {
+    assert.equal(removeInventedBudget({ max_total: 400 }, ["get me 2 paneer dishes under 400 total", "yes"]).removed, null);
+  });
+  test("no max_total, null, or odd input: nothing to remove, nothing crashes", () => {
+    for (const input of [{}, { max_total: null }, { max_total: undefined }, null, undefined, "x", 5]) {
+      assert.equal(removeInventedBudget(input, ["hello"]).removed, null);
+    }
+  });
+});
+
+describe("a rejected reply does not stay in the history", () => {
+  const user = { role: "user", content: "hi" };
+  test("a final text-only assistant message is dropped", () => {
+    assert.deepEqual(dropFinalAssistantText([user, { role: "assistant", content: "bad reply" }] as never), [user]);
+    assert.deepEqual(dropFinalAssistantText([user, { role: "assistant", content: [{ type: "text", text: "bad" }] }] as never), [user]);
+  });
+  test("an assistant message that carries tool calls is kept (the tools already ran)", () => {
+    const withTool = { role: "assistant", content: [{ type: "tool-call", toolCallId: "1", toolName: "add_to_cart", input: {} }] };
+    assert.deepEqual(dropFinalAssistantText([user, withTool] as never), [user, withTool]);
+  });
+  test("a history that does not end with the assistant is unchanged", () => {
+    assert.deepEqual(dropFinalAssistantText([user] as never), [user]);
+    assert.deepEqual(dropFinalAssistantText([] as never), []);
+  });
+});
+
+describe("vague requests and the profile tool", () => {
+  const t = buildGenieInstructions(profile());
+  test("a vague request must be answered with a question, never with a list of popular dishes", () => {
+    assert.match(t, /call NO tool at all \(not even a search\)/);
+    assert.match(t, /"something nice"/);
+    assert.match(t, /Do NOT answer a vague request with a list of popular dishes/);
+  });
+  test("the model is told not to look up the profile it already has", () => {
+    assert.match(t, /the profile above is current, so do not look it up/);
   });
 });

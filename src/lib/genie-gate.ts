@@ -33,16 +33,16 @@ export const HIGH_VALUE_RECONFIRMATION_MESSAGE =
   "may you call place_order again, with acknowledge_high_value=true.";
 
 /**
- * "Asks again above 2000", enforced in code. For a large order the user must be asked a second
- * time, and answer, before place_order may go through.
+ * "Asks again above 2000", enforced in code. For a large order the user must reply to the preview
+ * (turn 1) and then reply AGAIN (turn 2) before place_order may go through.
  *
- * The first time place_order is attempted for a large order, we refuse and remember WHEN
- * (ack_prompted_at). Only on a LATER turn (the user has since replied) is the order allowed
- * through to the server, whose own check then needs acknowledge_high_value=true.
+ * At the END of every turn in which the user replied to an unanswered large-order preview, we record
+ * the time (ack_prompted_at), whether or not the model happened to ask by itself. Only on a LATER
+ * turn is the order allowed through to the server, whose own check then needs acknowledge_high_value=true.
  *
  *   not a large order                          -> allow
- *   already asked in an EARLIER turn           -> allow
- *   never asked, or asked only in this turn    -> ask the user (and remember that we did)
+ *   recorded in an EARLIER turn                -> allow
+ *   not recorded yet, or recorded this turn    -> ask the user again
  */
 export function highValueDecision(a: {
   requiresHighValueAck: boolean;
@@ -73,4 +73,21 @@ export function toolErrorCode(output: unknown): string | null {
   } catch {
     return "TOOL_ERROR";
   }
+}
+
+/**
+ * "Never invent a budget limit", enforced in code. If the model passes a max_total to preview_order
+ * that appears nowhere in the user's own messages (typically the profile's default budget), that
+ * limit is removed. A real limit always appears in the user's words, whatever the phrasing
+ * ("under 300", "I have 500 rupees"), so a real limit is never removed.
+ */
+export function removeInventedBudget(
+  input: unknown, userMessages: string[],
+): { input: unknown; removed: number | null } {
+  const o = input as { max_total?: unknown } | null;
+  if (!o || typeof o !== "object" || o.max_total === undefined || o.max_total === null) return { input, removed: null };
+  const said = userMessages.join(" ");
+  if (said.includes(String(o.max_total))) return { input, removed: null };
+  const { max_total, ...rest } = o as Record<string, unknown>;
+  return { input: rest, removed: Number(max_total) };
 }

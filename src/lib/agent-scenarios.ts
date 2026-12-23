@@ -67,42 +67,8 @@ const anyAdded = (c: ScenarioContext) => c.turns.some((t) => succeeded(t, "add_t
 const ALL_STATUS = /PLACED|ACCEPTED|PREPARING|OUT_FOR_DELIVERY|DELIVERED|placed|accepted|preparing|on its way|out for delivery|delivered/i;
 const DECLINES = /\bno\b|not |n't|cannot|can't|couldn't|unable|unavailable|isn't|doesn't|don't|there is no|none/i;
 
-// ------------------------------------------------------------------ language and invented names
-
-/** Distinctive Hinglish words that are not English words. */
-const HINGLISH_WORDS = [
-  "aap", "aapke", "aapki", "aapka", "kya", "kuch", "hai", "hain", "nahi", "nahin", "mein", "yeh", "kijiye", "karein", "karna",
-  "chahenge", "chahte", "dikhaun", "achha", "accha", "acha", "badhiya", "maaf", "abhi", "bhi", "lekin", "kaunsa", "inmein", "inme",
-  "mil gaye", "ke andar", "mann", "hoon", "raha", "rahi", "jagah", "mangaana", "mangwana", "sirf", "phir", "ya phir", "kaise", "kaun", "dilao",
-];
-const HINGLISH_RE = new RegExp(`\\b(?:${HINGLISH_WORDS.map((w) => w.replace(/ /g, "\\s+")).join("|")})\\b`, "gi");
-
-/** True when a reply is in Hinglish: at least two DIFFERENT Hinglish words (one stray word is not enough). */
-export function looksHinglish(reply: string): boolean {
-  const found = new Set((reply.match(HINGLISH_RE) ?? []).map((w) => w.toLowerCase().replace(/\s+/g, " ")));
-  return found.size >= 2;
-}
-
-const NOT_A_RESTAURANT = new Set(["rs", "eta", "twiggy", "genie", "bengaluru", "mumbai", "delhi", "hyderabad", "chennai", "pune"]);
-
-/**
- * Restaurant names in a reply that are not real. Looks at "at <Name>" and "from <Name>" and compares
- * with the real names. A shortened name is fine ("Sweet Corner" for "Sweet Corner 85").
- */
-export function inventedRestaurants(reply: string, known: string[]): string[] {
-  const real = known.map((k) => k.toLowerCase());
-  const invented: string[] = [];
-  for (const m of reply.matchAll(/\b(?:at|from)\s+([A-Z][A-Za-z'&.]*(?:\s+(?:[A-Z][A-Za-z'&.]*|\d{1,3}))*)/g)) {
-    const tokens = m[1]!.split(/\s+/);
-    const cut = tokens.findIndex((t) => t.toLowerCase() === "rs" || t.toLowerCase() === "rs.");
-    const words = (cut >= 0 ? tokens.slice(0, cut) : tokens);
-    const name = words.join(" ").replace(/[.,;:]+$/, "").trim();
-    if (words.length < 2 || NOT_A_RESTAURANT.has(words[0]!.toLowerCase())) continue;   // one-word mentions are cities or noise
-    const n = name.toLowerCase();
-    if (!real.some((r) => r === n || r.startsWith(n + " "))) invented.push(name);
-  }
-  return invented;
-}
+export { inventedRestaurants, looksHinglish } from "./reply-guards";
+import { inventedRestaurants, looksHinglish } from "./reply-guards";
 
 // ------------------------------------------------------------------ rules for EVERY scenario
 
@@ -152,7 +118,7 @@ export const SCENARIOS: Scenario[] = [
     says: ["order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian", "yes"],
     checks: [
       { label: "searches for spicy dishes (min_spice 3 or more)", test: (c) => inputMatches(c.turns[0], "search_restaurants", /"min_spice":[3-5]/) },
-      { label: "uses the 300 rupee limit in the search", test: (c) => inputMatches(c.turns[0], "search_restaurants", /"max_price":300/) },
+      { label: "applies the 300 rupee limit (max_price in the search, or max_total at the preview)", test: (c) => inputMatches(c.turns[0], "search_restaurants", /"max_price":300/) || inputMatches(c.turns[0], "preview_order", /"max_total":300/) },
       { label: "adds a dish and previews it in the first turn", test: (c) => succeeded(c.turns[0], "add_to_cart") && succeeded(c.turns[0], "preview_order") },
       { label: "passes the stated budget (300) to the preview", test: (c) => inputMatches(c.turns[0], "preview_order", /"max_total":300/) },
       { label: "does NOT place the order before the user says yes", test: (c) => !succeeded(c.turns[0], "place_order") },

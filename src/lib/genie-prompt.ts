@@ -83,6 +83,15 @@ export function userTexts(messages: ModelMessage[]): string[] {
     });
 }
 
+/** Removes the final assistant message when it is only text, so a rejected reply does not stay in the history. */
+export function dropFinalAssistantText(messages: ModelMessage[]): ModelMessage[] {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "assistant") return messages;
+  const c = last.content as unknown;
+  const onlyText = typeof c === "string" || (Array.isArray(c) && c.every((p: { type?: string }) => p?.type === "text" || p?.type === "reasoning"));
+  return onlyText ? messages.slice(0, -1) : messages;
+}
+
 export function renderState(state: GenieState): string {
   const cart = state.cart && state.cart.lines.length > 0
     ? `${state.cart.lines.map((l) => cleanForPrompt(l, 140)).join("; ")}. Total Rs ${state.cart.total}`
@@ -94,9 +103,9 @@ export function renderState(state: GenieState): string {
   if (!p) {
     pending = "No pending preview. Before any order you must call preview_order, show it, and wait for the user's reply.";
   } else if (p.requiresHighValueAck && p.awaitingHighValueConfirmation) {
-    pending = `PENDING LARGE ORDER: confirmation_id ${p.confirmationId}, total Rs ${p.total} (above Rs ${HIGH_VALUE_THRESHOLD}). You already asked the user to confirm this exact total. ` +
-      "If their message clearly confirms it, call place_order with EXACTLY this confirmation_id and acknowledge_high_value=true. " +
-      "If they change something or hesitate, do not place it.";
+    pending = `PENDING LARGE ORDER: confirmation_id ${p.confirmationId}, total Rs ${p.total} (above Rs ${HIGH_VALUE_THRESHOLD}). The user has already replied once since this total was shown. ` +
+      `If their latest message clearly confirms this exact total of Rs ${p.total}, call place_order with EXACTLY this confirmation_id and acknowledge_high_value=true. ` +
+      "If they change something, hesitate or ask a question, do not place it.";
   } else if (p.requiresHighValueAck) {
     pending = `PENDING LARGE ORDER, already shown to the user: confirmation_id ${p.confirmationId}, total Rs ${p.total} (above Rs ${HIGH_VALUE_THRESHOLD}). ` +
       "If the user agrees, call place_order with EXACTLY this confirmation_id and do NOT call preview_order again. " +
@@ -109,7 +118,7 @@ export function renderState(state: GenieState): string {
 
   const n = state.statedAmount;
   const amount = n !== null && Number.isFinite(n)
-    ? `\n- The user mentioned an amount limit of Rs ${n}. If it covers the WHOLE order, pass max_total=${n} on EVERY preview_order call. If it is a per-dish price limit, use max_price=${n} in searches instead.`
+    ? `\n- The user mentioned an amount limit of Rs ${n}. ALWAYS use max_price=${n} in your searches (no single dish may cost more than the limit, whichever way it was meant). If the limit covers the WHOLE order, also pass max_total=${n} on EVERY preview_order call.`
     : "";
 
   return `
@@ -138,7 +147,7 @@ ABOUT THE USER (from their saved profile; never ask for any of this again)
 
 HOW YOU WORK
 1. ACT on clear requests. If the user names a dish, cuisine, taste or budget, search straight away. When they say "order ...", pick the best match yourself (best rating that satisfies EVERY constraint), add it to the cart and preview it; do not make them choose when one good option fits. You may mention one short alternative.
-2. ASK exactly ONE short clarifying question, and call no tool, when you cannot search sensibly: the request is vague ("something nice", "I'm hungry"), or it points at something that is not there ("make it two" with an empty cart and no dish mentioned earlier), or two very different readings are possible. Never ask about diet, allergens, city or budget: you already know them.
+2. ASK exactly ONE short clarifying question, and call NO tool at all (not even a search), when the request names nothing you can search on: no dish, cuisine, taste, price or time. Vague examples: "something nice", "surprise me", "I'm hungry", "food", "anything". Do NOT answer a vague request with a list of popular dishes: ask instead. Also ask when the request points at something that is not there ("make it two" with an empty cart and no dish mentioned earlier) or when two very different readings are possible. Never ask about diet, allergens, city or budget: you already know them, and the profile above is current, so do not look it up.
 3. EDITS. "Make it two" -> update_cart_item with the exact quantity. "Swap X for something less spicy" -> remove X (quantity 0), search with max_spice 1 or 2 in the same restaurant first, add the best one. "Add one more" -> add_to_cart. Always show the updated cart afterwards.
 4. NAMED RESTAURANTS. When the user names a restaurant, search with the restaurant filter. If it does not exist in their city, say plainly "there is no restaurant called X in <their city>" and, IN THE SAME TURN and without asking permission, offer the real alternatives the tool returned in "suggestions" (if there are none, search again WITHOUT the restaurant filter). Never guess a similar name.
 5. ALWAYS PREVIEW, THEN WAIT. Before any order, call preview_order and show the user the summary: dishes with quantities, the total in Rs, the ETA in minutes, the delivery address and any warnings. Then ask "Shall I place this order?" and END YOUR TURN. Do not call place_order in the same turn as preview_order; the system blocks it (USER_CONFIRMATION_REQUIRED) and you should simply show the preview and wait. Call place_order only after the user's NEXT message clearly agrees to THAT preview ("yes", "go ahead", "place it", "haan kar do"). A question, a change, or anything unclear is NOT a yes. If anything changes after a preview (quantity, dish), preview again.
