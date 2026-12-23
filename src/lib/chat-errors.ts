@@ -1,0 +1,23 @@
+/** What the person sees when a turn fails. Plain words; never a stack trace, a key or an internal message. */
+import { isTransientModelError } from "./genie-gate";
+
+export function friendlyChatError(e: unknown): string {
+  return isTransientModelError(e)
+    ? "Genie is busy right now. Please try again in a moment."
+    : "Something went wrong on our side. Your cart is unchanged by this error. Please try again.";
+}
+
+/**
+ * The address the chat uses to call this app's own /mcp endpoint. APP_URL wins when it is a plain
+ * origin; otherwise the address of the request itself. Forwarding headers are never used, so a
+ * forged header cannot send the user's token to another server.
+ */
+export function appOrigin(requestUrl: string, appUrlEnv: string | undefined): string {
+  if (appUrlEnv) {
+    try {
+      const u = new URL(appUrlEnv);
+      if ((u.protocol === "https:" || u.protocol === "http:") && u.pathname === "/" && !u.search && !u.username) return u.origin;
+    } catch { /* fall through to the request's own origin */ }
+  }
+  return new URL(requestUrl).origin;
+}

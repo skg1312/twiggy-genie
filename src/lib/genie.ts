@@ -25,6 +25,7 @@ import {
   isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE,
 } from "./genie-gate";
 import { inventedRestaurants } from "./reply-guards";
+import type { ChatEvent } from "./chat-events";
 import type { User } from "./users";
 
 export interface ToolTraceEntry {
@@ -88,7 +89,11 @@ export async function openGenieSession(opts: {
   mcpUrl: string; mcpToken: string; userId: string;
   /** The user's own messages so far, used to tell a stated budget from an invented one. */
   userMessages: string[];
+  /** Called as each tool starts and ends, so a screen can show progress live. Never allowed to break a turn. */
+  onEvent?: (e: ChatEvent) => void;
 }): Promise<GenieSession> {
+  const emit = (e: ChatEvent) => { try { opts.onEvent?.(e); } catch { /* a broken listener must not break the turn */ } };
+  let callCounter = 0;
   const turnStartedAt = await databaseNow();
   const client = await createMCPClient({
     transport: { type: "http", url: opts.mcpUrl, headers: { Authorization: `Bearer ${opts.mcpToken}` } },
@@ -107,10 +112,12 @@ export async function openGenieSession(opts: {
         ...original,
         execute: async (input: any, options: unknown) => {
           const started = Date.now();
+          const callId = `${name}-${++callCounter}`;
           let recorded = false;
           const record = (ok: boolean, errorCode: string | null) => {
             recorded = true;
             trace.push({ name, input, ok, errorCode, ms: Date.now() - started });
+            emit({ type: "tool_end", id: callId, ok, errorCode, ms: Date.now() - started });
           };
           try {
             if (name === "preview_order") {
@@ -121,6 +128,7 @@ export async function openGenieSession(opts: {
                 input = fixed.input;
               }
             }
+            emit({ type: "tool_start", id: callId, name, input });
             if (name === "place_order") {
               const info = await previewInfo(opts.userId, input?.confirmation_id);
               // Gate 1: the user must have SEEN the preview (it must come from an earlier turn).
@@ -218,10 +226,12 @@ export async function runGenieTurn(args: {
   mcpUrl: string;
   mcpToken: string;
   maxSteps?: number;
+  /** Live progress for a screen: each tool as it starts and ends. */
+  onEvent?: (e: ChatEvent) => void;
 }): Promise<GenieTurnResult> {
   const names = genieModelNames();
   const userMessages = userTexts(args.messages);
-  const session = await openGenieSession({ mcpUrl: args.mcpUrl, mcpToken: args.mcpToken, userId: args.user.id, userMessages });
+  const session = await openGenieSession({ mcpUrl: args.mcpUrl, mcpToken: args.mcpToken, userId: args.user.id, userMessages, onEvent: args.onEvent });
   try {
     const state: GenieState = {
       ...(await loadGenieState(args.user.id, session.turnStartedAt)),

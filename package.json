@@ -24,6 +24,7 @@
         "genie": "tsx --env-file-if-exists=.env scripts/genie-cli.ts",
         "check:all": "tsx --env-file-if-exists=.env scripts/full-check.ts",
         "smoke:auth": "tsx scripts/auth-smoke.ts",
+        "smoke:chat": "tsx scripts/chat-smoke.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

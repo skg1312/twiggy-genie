@@ -146,3 +146,18 @@ CREATE INDEX IF NOT EXISTS idx_auth_attempts_key ON auth_attempts (key, created_
 
 -- When the agent was first made to ask the user to re-confirm a large total (see genie-gate.ts).
 ALTER TABLE order_confirmations ADD COLUMN IF NOT EXISTS ack_prompted_at timestamptz;
+
+-- ---------------------------------------------------------------- chat conversations
+
+-- One running conversation per user. The server keeps the history (not the browser), so a page
+-- reload keeps the chat and nobody can forge earlier messages.
+CREATE TABLE IF NOT EXISTS conversations (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  model_messages  jsonb NOT NULL DEFAULT '[]'::jsonb,   -- what the model sees (includes tool calls and results)
+  ui_turns        jsonb NOT NULL DEFAULT '[]'::jsonb,   -- what the screen shows
+  busy_until      timestamptz,                          -- set while a reply is being written: one reply at a time
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_user ON conversations (user_id);

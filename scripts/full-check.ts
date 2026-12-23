@@ -492,6 +492,10 @@ async function main() {
     await commandStep(`Black-box account smoke test${IS_LOCAL ? " (local: shares one IP key, run at most 3 times per 15 min)" : ""}`, `npm run smoke:auth -- ${BASE}`, 300_000, (out) => judgeSmoke(out));
   } else steps.push(skipped("Black-box account smoke test", "--skip-auth"));
 
+  if (!opt["skip-genie"] && !opt["skip-auth"]) {
+    await commandStep("Black-box chat smoke test (streaming, history, ordering through the web chat)", `npm run smoke:chat -- ${BASE}`, 420_000, (out) => judgeSmoke(out));
+  }
+
   if (!opt["skip-genie"]) {
     console.log("\n  AI conversations (each takes 10 to 60 seconds):");
     const cities = await listCities();
