@@ -91,3 +91,14 @@ export function removeInventedBudget(
   const { max_total, ...rest } = o as Record<string, unknown>;
   return { input: rest, removed: Number(max_total) };
 }
+
+/**
+ * Is a model failure a quota problem, and which kind? "minute" clears in about a minute; "daily" clears
+ * only when the day's quota resets, so waiting a few minutes is pointless. null means: not a quota problem.
+ */
+export function quotaKind(message: string): "daily" | "minute" | "quota" | null {
+  if (!/quota|rate.?limit|429|resource.?exhausted|too many requests|exceeded your current/i.test(message)) return null;
+  if (/per.?day|daily|PerDay/i.test(message)) return "daily";
+  if (/per.?minute|PerMinute|retry (?:in|after)/i.test(message)) return "minute";
+  return "quota";
+}

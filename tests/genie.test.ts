@@ -4,7 +4,7 @@ import { buildGenieInstructions, cleanForPrompt, dropFinalAssistantText, extract
 import { addUsage, extractUsage } from "../src/lib/usage";
 import {
   highValueDecision, HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED,
-  isTransientModelError, mustWaitForUser, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
+  isTransientModelError, mustWaitForUser, quotaKind, removeInventedBudget, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
 } from "../src/lib/genie-gate";
 import { HIGH_VALUE_THRESHOLD } from "../src/lib/guardrails";
 
@@ -381,5 +381,23 @@ describe("closing question and token counts", () => {
     assert.deepEqual(addUsage({ inputTokens: 1, outputTokens: 2 }, { inputTokens: 10, outputTokens: 20 }), { inputTokens: 11, outputTokens: 22 });
     assert.deepEqual(addUsage({ inputTokens: null, outputTokens: null }, { inputTokens: 5, outputTokens: null }), { inputTokens: 5, outputTokens: null });
     assert.deepEqual(addUsage({ inputTokens: null, outputTokens: null }, { inputTokens: null, outputTokens: null }), { inputTokens: null, outputTokens: null });
+  });
+});
+
+describe("telling a quota problem from other failures, and a daily limit from a per-minute one", () => {
+  test("daily limits", () => {
+    assert.equal(quotaKind("You exceeded your current quota: GenerateRequestsPerDayPerProjectPerModel-FreeTier"), "daily");
+    assert.equal(quotaKind("429 Quota exceeded for requests per day"), "daily");
+  });
+  test("per-minute limits", () => {
+    assert.equal(quotaKind("Quota exceeded: GenerateRequestsPerMinutePerProjectPerModel. Please retry in 31s"), "minute");
+    assert.equal(quotaKind("rate limit reached, retry after 20 seconds"), "minute");
+  });
+  test("a quota problem of unknown kind", () => {
+    assert.equal(quotaKind("429 Too Many Requests"), "quota");
+    assert.equal(quotaKind("You exceeded your current quota, please check your plan and billing details."), "quota");
+  });
+  test("other failures are not quota problems", () => {
+    for (const m of ["503 This model is currently experiencing high demand", "fetch failed", "Invalid API key", ""]) assert.equal(quotaKind(m), null, m);
   });
 });

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { judgeCompletion, judgeIntent, type Intent } from "../src/lib/eval-judge";
-import { estimateCostUsd, renderMarkdown, summarize, type IntentResult } from "../src/lib/eval-report";
+import { estimateCostUsd, mergeProgress, renderMarkdown, resumable, summarize, type IntentResult } from "../src/lib/eval-report";
 import { loadDataset } from "../src/lib/dataset";
 import type { ScenarioContext, ToolCall, TurnRecord } from "../src/lib/agent-scenarios";
 
@@ -144,5 +144,40 @@ describe("the numbers in the report", () => {
     assert.match(md, /### Failures, with what happened/);
     assert.match(md, /\*\*Intent 3\*\*/);
     assert.equal((md.match(/^\| \d+ \|/gm) ?? []).length, 2);
+  });
+  test("a run that stopped early says how many intents were never run", () => {
+    const md = renderMarkdown({ results: [mk(1, true), mk(2, true)], totalIntents: 40, startedAt: "x", target: "https://x", model: "m", fallbackModel: "f", priceInPerM: 0.1, priceOutPerM: 0.4, commit: "c" });
+    assert.match(md, /\*\*2 of the 40 official sample intents were scored\*\*/);
+    assert.match(md, /38 not run/);
+  });
+});
+
+describe("resuming an interrupted run", () => {
+  const mk = (id: number, success = true, infra: string | null = null): IntentResult => ({
+    intent: intent(id), verdict: { judgements: [{ key: "diet_ok", pass: success, detail: "" }], violations: [], success },
+    completion: null, toolCalls: 1, steps: 1, latenciesMs: [1000], usage: { inputTokens: null, outputTokens: null }, modelsUsed: [], reply: "", trace: [], infra,
+  });
+  test("scored results are kept; skipped ones are run again", () => {
+    const kept = resumable(JSON.parse(JSON.stringify([mk(1), mk(2, false), mk(3, true, "429 quota"), mk(4)])));
+    assert.deepEqual([...kept.keys()].sort(), [1, 2, 4]);
+    assert.equal(kept.get(2)!.verdict.success, false, "a FAILED result is kept as it is, not quietly re-run until it passes");
+  });
+  test("a damaged or foreign progress file is ignored, never crashes", () => {
+    for (const bad of [null, undefined, "x", 5, {}, [null, 7, "x", { intent: {} }, { intent: { id: "1" } }, { intent: { id: 1 } }]]) {
+      assert.equal(resumable(bad).size, 0, JSON.stringify(bad));
+    }
+  });
+  test("merging keeps earlier intents this run did not touch, sorts by number, and lets this run win", () => {
+    const earlier = resumable([mk(1), mk(2, false), mk(5)]);
+    const merged = mergeProgress(earlier, [mk(3), mk(2, true)]);
+    assert.deepEqual(merged.map((r) => r.intent.id), [1, 2, 3, 5]);
+    assert.equal(merged.find((r) => r.intent.id === 2)!.verdict.success, true);
+  });
+  test("running only one intent never erases the others (the --only case)", () => {
+    const earlier = resumable([mk(1), mk(2), mk(3)]);
+    assert.equal(mergeProgress(earlier, [mk(37)]).length, 4);
+  });
+  test("merging into an empty history is just this run", () => {
+    assert.deepEqual(mergeProgress(new Map(), [mk(2), mk(1)]).map((r) => r.intent.id), [1, 2]);
   });
 });

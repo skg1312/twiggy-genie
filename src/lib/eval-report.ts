@@ -66,13 +66,17 @@ export function estimateCostUsd(tokens: { input: number | null; output: number |
 export function renderMarkdown(args: {
   results: IntentResult[]; startedAt: string; target: string; model: string; fallbackModel: string;
   priceInPerM: number; priceOutPerM: number; commit: string;
+  /** How many intents the run was meant to cover, when it stopped early. */
+  totalIntents?: number;
 }): string {
   const s = summarize(args.results);
   const cost = estimateCostUsd(s.tokens, args.priceInPerM, args.priceOutPerM);
   const L: string[] = [];
   L.push(`Run on ${args.startedAt} against ${args.target}, commit ${args.commit}. Model: ${args.model} (fallback ${args.fallbackModel}).`);
   L.push("");
-  L.push(`**${s.scored} of the ${args.results.length} official sample intents were scored** (${s.skipped} skipped because the model or network failed; they are not counted for or against the agent).`);
+  const total = args.totalIntents ?? args.results.length;
+  const notRun = total - args.results.length;
+  L.push(`**${s.scored} of the ${total} official sample intents were scored** (${s.skipped} skipped because the model or network failed, ${notRun} not run; neither is counted for or against the agent).`);
   L.push("");
   L.push("| Measure | Result |");
   L.push("|---|---|");
@@ -113,4 +117,21 @@ export function renderMarkdown(args: {
     }
   }
   return L.join("\n");
+}
+
+/** From a saved progress file, the results worth keeping when resuming: well-formed and not skipped. */
+export function resumable(saved: unknown): Map<number, IntentResult> {
+  const kept = new Map<number, IntentResult>();
+  if (!Array.isArray(saved)) return kept;
+  for (const r of saved as Partial<IntentResult>[]) {
+    if (r && typeof r.intent?.id === "number" && r.verdict && Array.isArray(r.verdict.judgements) && r.infra === null) kept.set(r.intent.id, r as IntentResult);
+  }
+  return kept;   // an intent that was skipped (model or network failed) is not kept: it is run again
+}
+
+/** Earlier results plus this run's, sorted by intent number; where both have an intent, this run wins. */
+export function mergeProgress(earlier: Map<number, IntentResult>, thisRun: IntentResult[]): IntentResult[] {
+  const merged = new Map(earlier);
+  for (const r of thisRun) merged.set(r.intent.id, r);
+  return [...merged.values()].sort((a, b) => a.intent.id - b.intent.id);
 }
