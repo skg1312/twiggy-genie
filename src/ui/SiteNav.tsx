@@ -22,6 +22,7 @@ export function SiteNav() {
       <nav className="nav-links" aria-label="Main">
         {loading ? null : user ? (
           <>
+            <Link href="/" aria-current={current("/")}>Home</Link>
             <Link href="/chat" aria-current={current("/chat")}>Chat</Link>
             <Link href="/profile" aria-current={current("/profile")}>Profile</Link>
             {isAdmin && <Link href="/admin" aria-current={current("/admin")}>Admin</Link>}

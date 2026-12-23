@@ -96,11 +96,13 @@ There is no background worker. An order's status is a pure function of its place
 - Sessions: HttpOnly, SameSite=Lax, Secure over HTTPS cookies; the token is stored only as a hash; logging out revokes it on the server.
 - Cross-site requests: every state-changing route checks Origin and Sec-Fetch-Site.
 - Input: every body has a size limit, every array a maximum length, every number a range; unknown allergens are rejected, never dropped.
+- Personal assistant tokens (`/api/mcp-token`): made from a signed-in, same-site request, shown once, stored only as a hash, valid 30 days, at most five at a time (the person's row is locked while counting, so eight clicks at once still make five), and kept apart from the chat's own short-lived tokens by a label. A token can do what the person can do in the chat, under the same rules, and nothing else; it is not accepted as a website session.
+- A message started from the dashboard ("Order again", an idea chip) reaches the chat through the browser's session storage, not the web address, so a link sent by someone else cannot put things in your cart.
 - The public test-token endpoint is validated strictly, size-limited, rate-limited and cleaned up after 7 days.
 
 ## How it is tested
 
-Unit tests cover the rules (423 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
+Unit tests cover the rules (441 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
 
 ## Trade-offs I chose
 

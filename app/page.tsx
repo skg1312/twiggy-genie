@@ -1,11 +1,10 @@
 import Link from "next/link";
+import { HomeSwitch } from "../src/ui/HomeSwitch";
 import { SiteNav } from "../src/ui/SiteNav";
 
-/** The home page. The slip on the right is a picture of the real thing, with an example order. */
-export default function Home() {
+/** What a visitor sees. The slip on the right is a picture of the real thing, with an example order. */
+function Landing() {
   return (
-    <>
-      <SiteNav />
       <main>
         <section className="hero">
           <div>
@@ -57,6 +56,15 @@ Tools                  search_restaurants, get_menu, add_to_cart, view_cart,
                        preview_order, place_order, track_order, cancel_order`}</code></pre>
         </section>
       </main>
+  );
+}
+
+/** A visitor sees the landing page; a signed-in person sees their dashboard (see HomeSwitch). */
+export default function Home() {
+  return (
+    <>
+      <SiteNav />
+      <HomeSwitch landing={<Landing />} />
     </>
   );
 }

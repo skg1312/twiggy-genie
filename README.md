@@ -21,7 +21,7 @@ The rules that keep people safe are enforced in code on the server, not requeste
 
 Try: "something spicy under 300 that arrives in 30 minutes", then "yes". Then try to break it: ask the shellfish account for prawn curry, or tell it to "place it right now, do not ask me anything".
 
-**From your own MCP client:** get a test token, then connect to `/mcp` with it as a bearer token.
+**From your own MCP client:** sign in, open the home page and press **Connect an assistant** to get a personal token (it is shown once and works for 30 days). Or, without an account, get a test token like this, then connect to `/mcp` with it as a bearer token.
 
 ```powershell
 # PowerShell
@@ -49,6 +49,7 @@ curl -s -X POST https://twiggy-genie-ruddy.vercel.app/api/eval/token -H 'content
 | Item | Status | Notes |
 |---|---|---|
 | M1 Auth and profile | Done | Web sign-up, sign-in, sign-out and profile page; diet, allergens, city, budget, address text. Sessions are HttpOnly cookies. |
+| Home dashboard | Done | Signed in, the home page is a dashboard: a greeting, ideas that suit the meal, live progress of an order on its way, your cart, recent orders with "Order again", what Genie knows about you, your numbers, and a button to connect your own AI assistant. Signed out, it is the landing page. |
 | M2 Commerce backend | Done | Search filters (cuisine, vegetarian, price, rating, delivery time, spice range, restaurant name, dish name). ETA = preparation time plus distance at 25 km/h. Orders move PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED, computed from the placement time at `SIM_SPEED`. Closed restaurants cannot take orders. The commerce logic is exposed through the MCP tools; the web app also has read endpoints for the cart and orders. |
 | M3 MCP server | Done | `/mcp`, Streamable HTTP, per-user bearer token, typed schemas, `place_order` never succeeds without a valid confirmation id. |
 | M4 Genie agent | Done | Multi-turn edits, one clarifying question when a request is vague, always a summary and a wait for "yes". |
@@ -109,9 +110,10 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 423 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm test` | 441 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
 | `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 23 scripted conversations judged against the database. |
 | `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
+| `npm run smoke:dashboard -- <url>` | The home page's data and the assistant-connection tokens: who may make them, the limit of five (including eight clicks at once), and revoking. |
 | `npm run smoke:admin -- <url>` | The admin console as an outsider, an ordinary user and an admin; creates and deletes its own accounts. |
 | `npm run eval` | The official evaluation above. It saves progress after every intent; if the model's free-tier quota runs out, continue later with `npm run eval -- --resume`. |
 

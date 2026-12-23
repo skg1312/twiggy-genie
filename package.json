@@ -32,6 +32,7 @@
         "admin:revoke": "tsx --env-file-if-exists=.env scripts/admin-grant.ts revoke",
         "admin:list": "tsx --env-file-if-exists=.env scripts/admin-grant.ts list",
         "smoke:admin": "tsx --env-file-if-exists=.env scripts/admin-smoke.ts",
+        "smoke:dashboard": "tsx --env-file-if-exists=.env scripts/dashboard-smoke.ts",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

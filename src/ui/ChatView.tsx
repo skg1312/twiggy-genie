@@ -7,6 +7,7 @@ import { OrderSlip } from "./OrderSlip";
 import { ToolSteps } from "./ToolSteps";
 import { applyEvent, createEventDecoder, newTurn, type UiTurn } from "../lib/chat-events";
 import { isFinished, rupees } from "../lib/format";
+import { takeAsk } from "./handoff";
 
 const SUGGESTIONS = [
   "Something spicy under \u20B9300 that arrives in 30 minutes",
@@ -101,6 +102,15 @@ export function ChatView() {
       void refreshSide();
     }
   }, [busy, refreshSide]);
+
+  // A message started from the dashboard ("Order again", an idea chip) is sent once the chat is ready.
+  const handoffDone = useRef(false);
+  useEffect(() => {
+    if (!ready || handoffDone.current) return;
+    handoffDone.current = true;
+    const ask = takeAsk();
+    if (ask) void send(ask);
+  }, [ready, send]);
 
   async function newChat() {
     if (busy) return;

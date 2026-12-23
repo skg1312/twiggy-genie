@@ -7,7 +7,7 @@ function VegDot({ type }: { type: string }) {
   return <span className={`dot dot-${kind}`} role="img" aria-label={label} />;
 }
 
-function OrderCard({ order }: { order: OrderTracking }) {
+export function OrderCard({ order }: { order: OrderTracking }) {
   const idx = stageIndex(order.status);
   const cancelled = order.status === "CANCELLED";
   const delivered = order.status === "DELIVERED";
