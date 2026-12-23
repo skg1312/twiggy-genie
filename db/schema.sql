@@ -131,3 +131,18 @@ CREATE TABLE IF NOT EXISTS orders (
   cancelled_at     timestamptz                        -- status is otherwise COMPUTED from placed_at
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders (user_id, placed_at DESC);
+
+-- ---------------------------------------------------------------- throttling
+
+-- One row per login failure / sign-up, used to slow down password guessing and bulk sign-ups.
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  id          bigserial PRIMARY KEY,
+  key         text NOT NULL,            -- e.g. "login:email:someone@x.com", "login:ip:1.2.3.4", "signup:ip:1.2.3.4"
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_key ON auth_attempts (key, created_at);
+
+-- ---------------------------------------------------------------- large-order second confirmation
+
+-- When the agent was first made to ask the user to re-confirm a large total (see genie-gate.ts).
+ALTER TABLE order_confirmations ADD COLUMN IF NOT EXISTS ack_prompted_at timestamptz;

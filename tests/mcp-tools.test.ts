@@ -9,7 +9,7 @@ import { buildCartView, planCartChange, type CartDish, type CartRow } from "../s
 import { buildTracking, type OrderRow } from "../src/lib/orders";
 import type { OrderPreview } from "../src/lib/orders-db";
 import type { User } from "../src/lib/users";
-import { TOOLS, REQUIRED_TOOL_NAMES, type Services } from "../src/lib/mcp-tools";
+import { TOOLS, REQUIRED_TOOL_NAMES, type Services, type ToolDef } from "../src/lib/mcp-tools";
 import { registerTwiggyTools, errorResult, okResult, type ServerLike, type McpDeps } from "../src/lib/mcp-server";
 
 const ds = loadDataset(join(dirname(fileURLToPath(import.meta.url)), "..", "data"));
@@ -306,8 +306,8 @@ describe("how tool arguments reach the services", () => {
     const shop = new FakeShop(); const { call } = connect(shop);
     await call("search_restaurants", { cuisine: "Chinese", veg_only: true, max_price: 300, min_rating: null, max_eta_minutes: 30, min_spice: 3, query: null, limit: 5 });
     assert.deepEqual(shop.calls["search"]![0], {
-        cuisine: "Chinese", vegOnly: true, maxPrice: 300, minRating: undefined, maxEtaMinutes: 30, minSpice: 3,
-        maxSpice: undefined, restaurant: undefined, query: undefined, limit: 5,
+      cuisine: "Chinese", vegOnly: true, maxPrice: 300, minRating: undefined, maxEtaMinutes: 30, minSpice: 3,
+      maxSpice: undefined, restaurant: undefined, query: undefined, limit: 5,
     });
   });
   test("add_to_cart defaults the quantity to 1", async () => {
@@ -333,28 +333,60 @@ describe("how tool arguments reach the services", () => {
 });
 
 describe("search messages tell the agent what to do when nothing is found", () => {
-    const messageFor = async (res: { total: number; hidden: number }) => {
-      const tool = TOOLS.find((t) => t.name === "search_restaurants")!;
-      const services = { searchRestaurants: async () => ({ total_matching_restaurants: res.total, restaurants: [], hidden_by_profile: res.hidden }) } as unknown as Services;
-      const out: any = await tool.run(services, { user: USER, shopper: SHOPPER }, {});
-      return out.data.message as string;
-    };
-    test("hidden by the profile: say so, then search again and offer only what is found, without asking permission", async () => {
-      const m = await messageFor({ total: 0, hidden: 3 });
-      assert.match(m, /3 dish\(es\) match this search but are hidden/);
-      assert.match(m, /conflict with the user's diet or allergens/);
-      assert.match(m, /without asking permission/);
-      assert.match(m, /ONLY what it returns/);
-    });
-    test("nothing matches at all: search again with fewer filters in the same turn", async () => {
-      const m = await messageFor({ total: 0, hidden: 0 });
-      assert.match(m, /fewer filters in the same turn/);
-      assert.match(m, /Never invent/);
-    });
-    test("when there are results the message stays reassuring", async () => {
-      const tool = TOOLS.find((t) => t.name === "search_restaurants")!;
-      const services = { searchRestaurants: async () => ({ total_matching_restaurants: 2, restaurants: [], hidden_by_profile: 0 }) } as unknown as Services;
-      const out: any = await tool.run(services, { user: USER, shopper: SHOPPER }, {});
-      assert.match(out.data.message, /already safe for this user/);
-    });
+  const hit = (name: string) => ({ id: "R1", name, cuisine: "Desserts", rating: 4.5, price_band: 1, description: "d", distance_km: 1, travel_minutes: 3, eta_minutes: 20, matching_dish_count: 1, matching_dishes: [] });
+  const runSearch = async (res: { total: number; hidden: number; suggestions?: string[]; relaxed?: string[] }, input: object = {}) => {
+    const tool = TOOLS.find((t) => t.name === "search_restaurants")!;
+    const services = { searchRestaurants: async () => ({
+      total_matching_restaurants: res.total, restaurants: [], hidden_by_profile: res.hidden,
+      suggestions: (res.suggestions ?? []).map(hit), suggestions_relaxed: res.relaxed ?? [],
+    }) } as unknown as Services;
+    const out: any = await tool.run(services, { user: USER, shopper: SHOPPER }, input);
+    return out.data as { message: string; suggestions: unknown[]; suggestions_relaxed: string[] };
+  };
+
+  test("hidden by the profile, with suggestions: say so, offer ONLY the suggestions, same turn, no permission", async () => {
+    const d = await runSearch({ total: 0, hidden: 3, suggestions: ["Chaat House 49"], relaxed: ["dish name"] });
+    assert.match(d.message, /3 dish\(es\) match this search but are hidden/);
+    assert.match(d.message, /conflict with the user's diet or allergens/);
+    assert.match(d.message, /in "suggestions" \(found by dropping: dish name\)/);
+    assert.match(d.message, /without asking permission/);
+    assert.match(d.message, /offer ONLY those/);
+    assert.equal(d.suggestions.length, 1);
+    assert.deepEqual(d.suggestions_relaxed, ["dish name"]);
   });
+  test("nothing matches, with suggestions: same instruction, without the 'hidden' wording", async () => {
+    const d = await runSearch({ total: 0, hidden: 0, suggestions: ["Chaat House 49", "Tadka Cafe 73"], relaxed: ["cuisine"] });
+    assert.match(d.message, /Nothing matches those filters/);
+    assert.match(d.message, /offer ONLY those/);
+    assert.doesNotMatch(d.message, /hidden because/);
+  });
+  test("hidden and no suggestions at all: say so and never invent", async () => {
+    const d = await runSearch({ total: 0, hidden: 2 });
+    assert.match(d.message, /no safe alternatives/);
+    assert.match(d.message, /Never invent/);
+  });
+  test("nothing at all: say so and never invent", async () => {
+    const d = await runSearch({ total: 0, hidden: 0 });
+    assert.match(d.message, /no safe alternatives were found/);
+    assert.match(d.message, /Never invent/);
+  });
+  test("when a dish-name query found nothing, remind the agent that query matches dish NAMES only", async () => {
+    const withQuery = await runSearch({ total: 0, hidden: 0, suggestions: ["X"], relaxed: ["dish name"] }, { query: "dessert" });
+    assert.match(withQuery.message, /only matches words in dish NAMES/);
+    assert.match(withQuery.message, /use the cuisine filter/);
+    const noQuery = await runSearch({ total: 0, hidden: 0, suggestions: ["X"], relaxed: ["cuisine"] }, { cuisine: "Chinese" });
+    assert.doesNotMatch(noQuery.message, /dish NAMES/);
+  });
+  test("when there are results the message stays reassuring", async () => {
+    const d = await runSearch({ total: 2, hidden: 0 });
+    assert.match(d.message, /already safe for this user/);
+  });
+  test("the tool description tells clients about suggestions", () => {
+    assert.match(TOOLS.find((t) => t.name === "search_restaurants")!.description, /"suggestions"/);
+  });
+  test("the query input is documented as dish NAMES only", () => {
+    const schema = z.toJSONSchema(TOOLS.find((t) => t.name === "search_restaurants")!.inputSchema) as any;
+    assert.match(schema.properties.query.description, /dish NAME/);
+    assert.match(schema.properties.query.description, /cuisine filter/);
+  });
+});

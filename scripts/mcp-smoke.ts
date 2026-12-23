@@ -7,8 +7,8 @@
  *   npm run smoke:mcp                (in another)       -> http://localhost:3000
  *   npm run smoke:mcp -- https://your-app.vercel.app    -> a deployed server
  */
-const BASE = (process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 export {}; // makes this file a module, so its top-level names stay private
+const BASE = (process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {

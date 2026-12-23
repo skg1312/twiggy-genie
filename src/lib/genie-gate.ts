@@ -25,6 +25,35 @@ export function mustWaitForUser(previewCreatedAt: Date | null, turnStartedAt: Da
   return previewCreatedAt !== null && previewCreatedAt.getTime() >= turnStartedAt.getTime();
 }
 
+export const HIGH_VALUE_RECONFIRMATION_REQUIRED = "HIGH_VALUE_RECONFIRMATION_REQUIRED";
+
+export const HIGH_VALUE_RECONFIRMATION_MESSAGE =
+  `${HIGH_VALUE_RECONFIRMATION_REQUIRED}: this order is above the large-order limit, so the user must confirm the exact total a SECOND time. ` +
+  "Tell the user the exact total, ask them to confirm it, and stop. Only after the user's NEXT message clearly confirms that total " +
+  "may you call place_order again, with acknowledge_high_value=true.";
+
+/**
+ * "Asks again above 2000", enforced in code. For a large order the user must be asked a second
+ * time, and answer, before place_order may go through.
+ *
+ * The first time place_order is attempted for a large order, we refuse and remember WHEN
+ * (ack_prompted_at). Only on a LATER turn (the user has since replied) is the order allowed
+ * through to the server, whose own check then needs acknowledge_high_value=true.
+ *
+ *   not a large order                          -> allow
+ *   already asked in an EARLIER turn           -> allow
+ *   never asked, or asked only in this turn    -> ask the user (and remember that we did)
+ */
+export function highValueDecision(a: {
+  requiresHighValueAck: boolean;
+  ackPromptedAt: Date | null;
+  turnStartedAt: Date;
+}): "allow" | "ask-user" {
+  if (!a.requiresHighValueAck) return "allow";
+  if (a.ackPromptedAt !== null && a.ackPromptedAt.getTime() < a.turnStartedAt.getTime()) return "allow";
+  return "ask-user";
+}
+
 /** Is this model/API failure worth retrying on another model? (overload, quota, 5xx, timeouts) */
 export function isTransientModelError(e: unknown): boolean {
   const any = e as { statusCode?: number; status?: number; cause?: { statusCode?: number }; message?: string } | null;

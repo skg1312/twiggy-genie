@@ -4,7 +4,6 @@
  * Never prints the key.      npm run gemini:models
  */
 export {}; // makes this file a module, so its top-level names stay private
-
 const key = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 if (!key) {
   console.error("GOOGLE_GENERATIVE_AI_API_KEY is not set. Put it in .env (see .env.example).");

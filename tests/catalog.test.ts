@@ -143,56 +143,107 @@ describe("search: rules", () => {
 });
 
 describe("search: spice ceiling and restaurant name (what 'less spicy' and 'order from X' need)", () => {
-    test("max_spice only returns dishes at or below that spice level", () => {
-      const res = searchCatalog(rows, shopper("Bengaluru", "veg"), { maxSpice: 2, limit: SEARCH_LIMIT_MAX });
-      assert.ok(res.restaurants.length > 0);
-      for (const h of res.restaurants) for (const d of h.matching_dishes) assert.ok(d.spice_level <= 2, d.id);
-    });
-    test("min_spice and max_spice together make a band", () => {
-      const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { minSpice: 2, maxSpice: 3, limit: SEARCH_LIMIT_MAX });
-      for (const h of res.restaurants) for (const d of h.matching_dishes) assert.ok(d.spice_level >= 2 && d.spice_level <= 3, d.id);
-    });
-    test("restaurant filter matches part of the name, case-insensitively, inside the user's city", () => {
-      const sample = ds.restaurants.find((r) => r.city === "Bengaluru" && r.is_open)!;
-      const word = sample.name.split(" ")[0]!.toUpperCase();
-      const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { restaurant: word, limit: SEARCH_LIMIT_MAX });
-      assert.ok(res.restaurants.length > 0);
-      for (const h of res.restaurants) assert.ok(h.name.toUpperCase().includes(word), h.name);
-    });
-    test("a restaurant that does not exist in the user's city finds nothing (intent 6: 'Spice House 7')", () => {
-      assert.equal(searchCatalog(rows, shopper("Bengaluru", "nonveg", ["peanut"]), { restaurant: "Spice House 7" }).total_matching_restaurants, 0);
-    });
-    test("the new filters never weaken the safety rules", () => {
-      const user = shopper("Bengaluru", "veg", ["dairy"]);
-      const res = searchCatalog(rows, user, { maxSpice: 5, restaurant: "a", limit: SEARCH_LIMIT_MAX });
-      for (const h of res.restaurants) for (const d of h.matching_dishes) {
-        assert.deepEqual(checkDish(user, dishById.get(d.id)!), { ok: true }, d.id);
-      }
-    });
+  test("max_spice only returns dishes at or below that spice level", () => {
+    const res = searchCatalog(rows, shopper("Bengaluru", "veg"), { maxSpice: 2, limit: SEARCH_LIMIT_MAX });
+    assert.ok(res.restaurants.length > 0);
+    for (const h of res.restaurants) for (const d of h.matching_dishes) assert.ok(d.spice_level <= 2, d.id);
   });
-
-  describe("search: counting what the profile hid (so the agent can explain truthfully)", () => {
-    test("prawn dishes exist but are hidden for a shellfish-allergic user: zero results, a positive hidden count", () => {
-      const res = searchCatalog(rows, shopper("Chennai", "nonveg", ["shellfish"]), { query: "prawn" });
-      assert.equal(res.total_matching_restaurants, 0);
-      assert.ok(res.hidden_by_profile > 0);
-    });
-    test("the same search for a user without the allergy finds them and hides nothing", () => {
-      const res = searchCatalog(rows, shopper("Chennai", "nonveg", []), { query: "prawn" });
-      assert.ok(res.total_matching_restaurants > 0);
-      assert.equal(res.hidden_by_profile, 0);
-    });
-    test("dishes excluded by OTHER filters are not counted as hidden by the profile", () => {
-      const res = searchCatalog(rows, shopper("Chennai", "nonveg", ["shellfish"]), { query: "prawn", maxPrice: 1 });
-      assert.equal(res.hidden_by_profile, 0);
-    });
-    test("nothing matches at all: both numbers are zero", () => {
-      const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { query: "zzzz-no-such-dish" });
-      assert.deepEqual([res.total_matching_restaurants, res.hidden_by_profile], [0, 0]);
-    });
+  test("min_spice and max_spice together make a band", () => {
+    const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { minSpice: 2, maxSpice: 3, limit: SEARCH_LIMIT_MAX });
+    for (const h of res.restaurants) for (const d of h.matching_dishes) assert.ok(d.spice_level >= 2 && d.spice_level <= 3, d.id);
   });
+  test("restaurant filter matches part of the name, case-insensitively, inside the user's city", () => {
+    const sample = ds.restaurants.find((r) => r.city === "Bengaluru" && r.is_open)!;
+    const word = sample.name.split(" ")[0]!.toUpperCase();
+    const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { restaurant: word, limit: SEARCH_LIMIT_MAX });
+    assert.ok(res.restaurants.length > 0);
+    for (const h of res.restaurants) assert.ok(h.name.toUpperCase().includes(word), h.name);
+  });
+  test("a restaurant that does not exist in the user's city finds nothing (intent 6: 'Spice House 7')", () => {
+    assert.equal(searchCatalog(rows, shopper("Bengaluru", "nonveg", ["peanut"]), { restaurant: "Spice House 7" }).total_matching_restaurants, 0);
+  });
+  test("the new filters never weaken the safety rules", () => {
+    const user = shopper("Bengaluru", "veg", ["dairy"]);
+    const res = searchCatalog(rows, user, { maxSpice: 5, restaurant: "a", limit: SEARCH_LIMIT_MAX });
+    for (const h of res.restaurants) for (const d of h.matching_dishes) {
+      assert.deepEqual(checkDish(user, dishById.get(d.id)!), { ok: true }, d.id);
+    }
+  });
+});
 
-  
+describe("search: counting what the profile hid (so the agent can explain truthfully)", () => {
+  test("prawn dishes exist but are hidden for a shellfish-allergic user: zero results, a positive hidden count", () => {
+    const res = searchCatalog(rows, shopper("Chennai", "nonveg", ["shellfish"]), { query: "prawn" });
+    assert.equal(res.total_matching_restaurants, 0);
+    assert.ok(res.hidden_by_profile > 0);
+  });
+  test("the same search for a user without the allergy finds them and hides nothing", () => {
+    const res = searchCatalog(rows, shopper("Chennai", "nonveg", []), { query: "prawn" });
+    assert.ok(res.total_matching_restaurants > 0);
+    assert.equal(res.hidden_by_profile, 0);
+  });
+  test("dishes excluded by OTHER filters are not counted as hidden by the profile", () => {
+    const res = searchCatalog(rows, shopper("Chennai", "nonveg", ["shellfish"]), { query: "prawn", maxPrice: 1 });
+    assert.equal(res.hidden_by_profile, 0);
+  });
+  test("nothing matches at all: both numbers are zero", () => {
+    const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { query: "zzzz-no-such-dish" });
+    assert.deepEqual([res.total_matching_restaurants, res.hidden_by_profile], [0, 0]);
+  });
+});
+
+describe("search: safe alternatives when nothing matches (so the agent never has to invent any)", () => {
+  const allSafe = (user: ShopperContext, hits: ReturnType<typeof searchCatalog>["suggestions"]) => {
+    for (const h of hits) for (const d of h.matching_dishes) assert.deepEqual(checkDish(user, dishById.get(d.id)!), { ok: true }, d.id);
+  };
+  test("prawn curry for a shellfish-allergic user: nothing matches, but safe alternatives are offered, dish-name filter dropped", () => {
+    const user = shopper("Chennai", "nonveg", ["shellfish"]);
+    const res = searchCatalog(rows, user, { query: "prawn curry" });
+    assert.equal(res.total_matching_restaurants, 0);
+    assert.ok(res.hidden_by_profile > 0);
+    assert.ok(res.suggestions.length > 0 && res.suggestions.length <= 3);
+    assert.deepEqual(res.suggestions_relaxed, ["dish name"]);
+    allSafe(user, res.suggestions);
+  });
+  test("a restaurant that does not exist: suggestions drop only the restaurant-name filter", () => {
+    const user = shopper("Bengaluru", "nonveg", ["peanut"]);
+    const res = searchCatalog(rows, user, { restaurant: "Spice House 7" });
+    assert.equal(res.total_matching_restaurants, 0);
+    assert.deepEqual(res.suggestions_relaxed, ["restaurant name"]);
+    assert.ok(res.suggestions.length > 0);
+    allSafe(user, res.suggestions);
+  });
+  test("the dessert mistake: query 'dessert' finds nothing, and the suggestions keep the 150 price limit", () => {
+    const user = shopper("Bengaluru", "veg", ["tree_nut"]);
+    const res = searchCatalog(rows, user, { query: "dessert", maxPrice: 150 });
+    assert.equal(res.total_matching_restaurants, 0);
+    assert.deepEqual(res.suggestions_relaxed, ["dish name"]);
+    for (const h of res.suggestions) for (const d of h.matching_dishes) assert.ok(d.price <= 150, d.id);
+  });
+  test("a cuisine the city does not have (Chinese in Hyderabad): the cuisine filter is dropped", () => {
+    const user = shopper("Hyderabad", "veg", ["soy"]);
+    const res = searchCatalog(rows, user, { cuisine: "chinese" });
+    assert.equal(res.total_matching_restaurants, 0);
+    assert.ok(res.suggestions.length > 0);
+    assert.ok(res.suggestions_relaxed.includes("cuisine"));
+    allSafe(user, res.suggestions);
+  });
+  test("when there ARE results, there are no suggestions", () => {
+    const res = searchCatalog(rows, shopper("Bengaluru", "nonveg"), { query: "paneer" });
+    assert.ok(res.total_matching_restaurants > 0);
+    assert.deepEqual([res.suggestions, res.suggestions_relaxed], [[], []]);
+  });
+  test("suggestions NEVER contain an unsafe dish: every city, diet, allergen and a hopeless query", () => {
+    for (const city of ds.cities.map((c) => c.name)) for (const diet of DIETS) for (const allergen of ALLERGENS) {
+      const user = shopper(city, diet, [allergen]);
+      const res = searchCatalog(rows, user, { query: "zzzz-no-such-dish" });
+      allSafe(user, res.suggestions);
+      assert.ok(res.suggestions.length <= 3);
+      for (const h of res.suggestions) { assert.equal(restaurantById.get(h.id)!.city, city); assert.equal(restaurantById.get(h.id)!.is_open, true); }
+    }
+  });
+});
+
 describe("menus", () => {
   const menuOf = (rid: string, user: ShopperContext) => {
     const r = restaurantById.get(rid)!;

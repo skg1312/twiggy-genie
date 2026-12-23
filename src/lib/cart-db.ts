@@ -2,8 +2,8 @@
  * Cart storage. Every query is scoped by user_id taken from the AUTHENTICATED user,
  * never from a request parameter, so one user can never see or change another's cart.
  */
-import { query, withTransaction } from "./db";
 import type { PoolClient } from "pg";
+import { query, withTransaction } from "./db";
 import {
   buildCartView, planCartChange,
   type CartDish, type CartError, type CartRow, type CartView,

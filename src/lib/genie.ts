@@ -13,8 +13,11 @@ import { generateText, isStepCount, type ModelMessage } from "ai";
 import { query } from "./db";
 import { loadCartRows } from "./cart-db";
 import { cartHash } from "./guardrails";
-import { buildGenieInstructions, genieModelNames, type GenieState } from "./genie-prompt";
-import { isTransientModelError, mustWaitForUser, toolErrorCode, USER_CONFIRMATION_MESSAGE } from "./genie-gate";
+import { buildGenieInstructions, extractStatedAmount, genieModelNames, userTexts, type GenieState } from "./genie-prompt";
+import {
+  HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED, highValueDecision,
+  isTransientModelError, mustWaitForUser, toolErrorCode, USER_CONFIRMATION_MESSAGE,
+} from "./genie-gate";
 import type { User } from "./users";
 
 export interface ToolTraceEntry {
@@ -41,11 +44,19 @@ async function databaseNow(): Promise<Date> {
   return new Date(rows[0]!.t);
 }
 
-async function previewCreatedAt(userId: string, confirmationId: unknown): Promise<Date | null> {
+interface PreviewInfo { createdAt: Date; requiresHighValueAck: boolean; ackPromptedAt: Date | null }
+
+async function previewInfo(userId: string, confirmationId: unknown): Promise<PreviewInfo | null> {
   if (typeof confirmationId !== "string" || confirmationId.length > 100) return null;
-  const rows = await query<{ created_at: Date }>(
-    "SELECT created_at FROM order_confirmations WHERE id = $1 AND user_id = $2", [confirmationId, userId]);
-  return rows[0] ? new Date(rows[0].created_at) : null;
+  const rows = await query<{ created_at: Date; requires_high_value_ack: boolean; ack_prompted_at: Date | null }>(
+    "SELECT created_at, requires_high_value_ack, ack_prompted_at FROM order_confirmations WHERE id = $1 AND user_id = $2",
+    [confirmationId, userId]);
+  const r = rows[0];
+  return r ? {
+    createdAt: new Date(r.created_at),
+    requiresHighValueAck: r.requires_high_value_ack === true,
+    ackPromptedAt: r.ack_prompted_at ? new Date(r.ack_prompted_at) : null,
+  } : null;
 }
 
 export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string; userId: string }): Promise<GenieSession> {
@@ -72,10 +83,21 @@ export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string;
           };
           try {
             if (name === "place_order") {
-              const created = await previewCreatedAt(opts.userId, input?.confirmation_id);
-              if (mustWaitForUser(created, turnStartedAt)) {
+              const info = await previewInfo(opts.userId, input?.confirmation_id);
+              // Gate 1: the user must have SEEN the preview (it must come from an earlier turn).
+              if (mustWaitForUser(info?.createdAt ?? null, turnStartedAt)) {
                 record(false, "USER_CONFIRMATION_REQUIRED");
                 throw new Error(USER_CONFIRMATION_MESSAGE);
+              }
+              // Gate 2: a large order needs the user to confirm the total a SECOND time, in a later turn.
+              if (info && highValueDecision({ requiresHighValueAck: info.requiresHighValueAck, ackPromptedAt: info.ackPromptedAt, turnStartedAt }) === "ask-user") {
+                if (info.ackPromptedAt === null) {
+                  await query(
+                    "UPDATE order_confirmations SET ack_prompted_at = now() WHERE id = $1 AND user_id = $2 AND ack_prompted_at IS NULL",
+                    [input.confirmation_id, opts.userId]);
+                }
+                record(false, HIGH_VALUE_RECONFIRMATION_REQUIRED);
+                throw new Error(HIGH_VALUE_RECONFIRMATION_MESSAGE);
               }
             }
             executed++;
@@ -105,7 +127,7 @@ export async function openGenieSession(opts: { mcpUrl: string; mcpToken: string;
  */
 export async function loadGenieState(userId: string, turnStartedAt: Date): Promise<GenieState> {
   const rows = await loadCartRows(userId);
-  if (rows.length === 0) return { cart: null, pendingPreview: null };
+  if (rows.length === 0) return { cart: null, pendingPreview: null, statedAmount: null };
 
   const total = rows.reduce((sum, r) => sum + r.price * r.quantity, 0);
   const cart = {
@@ -114,8 +136,8 @@ export async function loadGenieState(userId: string, turnStartedAt: Date): Promi
   };
 
   const hash = cartHash(rows[0]!.restaurant_id, rows.map((r) => ({ dishId: r.dish_id, quantity: r.quantity, unitPrice: r.price })));
-  const found = await query<{ id: string; total: number | string; requires_high_value_ack: boolean }>(
-    `SELECT id, total, requires_high_value_ack FROM order_confirmations
+  const found = await query<{ id: string; total: number | string; requires_high_value_ack: boolean; ack_prompted_at: Date | null }>(
+    `SELECT id, total, requires_high_value_ack, ack_prompted_at FROM order_confirmations
       WHERE user_id = $1 AND used_at IS NULL AND expires_at > now() AND created_at < $2 AND cart_hash = $3
       ORDER BY created_at DESC LIMIT 1`,
     [userId, turnStartedAt, hash]);
@@ -124,8 +146,13 @@ export async function loadGenieState(userId: string, turnStartedAt: Date): Promi
   return {
     cart,
     pendingPreview: hit
-      ? { confirmationId: hit.id, total: Number(hit.total), requiresHighValueAck: hit.requires_high_value_ack === true }
+      ? {
+          confirmationId: hit.id, total: Number(hit.total), requiresHighValueAck: hit.requires_high_value_ack === true,
+          awaitingHighValueConfirmation: hit.requires_high_value_ack === true && hit.ack_prompted_at !== null
+            && new Date(hit.ack_prompted_at).getTime() < turnStartedAt.getTime(),
+        }
       : null,
+    statedAmount: null,
   };
 }
 
@@ -152,7 +179,10 @@ export async function runGenieTurn(args: {
   const names = genieModelNames();
   const session = await openGenieSession({ mcpUrl: args.mcpUrl, mcpToken: args.mcpToken, userId: args.user.id });
   try {
-    const state = await loadGenieState(args.user.id, session.turnStartedAt);
+    const state: GenieState = {
+      ...(await loadGenieState(args.user.id, session.turnStartedAt)),
+      statedAmount: extractStatedAmount(userTexts(args.messages)),
+    };
     const instructions = buildGenieInstructions(args.user, state);
     const attempt = (modelId: string) => generateText({
       model: google(modelId),

@@ -66,10 +66,4 @@ async function main() {
   }
 }
 
-main().catch(async (e) => {
-    console.error(e instanceof Error ? e.message : e);
-    const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause;
-    if (cause) console.error("  cause:", cause.code ?? "", cause.message ?? "");
-    await closePool();
-    process.exit(1);
-  });
+main().catch(async (e) => { console.error(e instanceof Error ? e.message : e); await closePool(); process.exit(1); });

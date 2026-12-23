@@ -4,7 +4,7 @@
  * Every function that returns a user returns the SAME safe column list: the password hash
  * is only ever read inside loginUser and never leaves this file.
  */
-import { z } from "zod";
+import { z } from "zod/v4";
 import { query } from "./db";
 import { generateApiToken, hashPassword, hashToken, looksLikeToken, verifyPassword } from "./crypto";
 import type { Profile } from "./profile";
@@ -102,6 +102,17 @@ export async function createEvalUser(profile: Profile): Promise<{ user: User; to
   return { user, token };
 }
 
+/** Replaces the user's profile (the profile form sends all fields). Returns the updated user. */
+export async function updateProfile(userId: string, p: Profile): Promise<User> {
+  const rows = await query<User>(
+    `UPDATE users SET name = $2, diet = $3, allergens = $4, city = $5,
+                      address_text = $6, address_lat = $7, address_lng = $8, default_budget = $9
+      WHERE id = $1
+      RETURNING ${USER_COLUMNS}`,
+    [userId, p.name, p.diet, p.allergens, p.city, p.addressText, p.addressLat, p.addressLng, p.defaultBudget]);
+  return rows[0]!;
+}
+
 // ------------------------------------------------------------------ housekeeping for the public eval endpoint
 
 /** How many throwaway eval users were created in the last `seconds` (used for rate limiting). */
@@ -115,6 +126,7 @@ export async function countRecentEvalUsers(seconds: number): Promise<number> {
 export async function purgeOldEvalUsers(days: number): Promise<void> {
   await query("DELETE FROM users WHERE is_eval AND created_at < now() - make_interval(days => $1)", [days]);
 }
+
 // ------------------------------------------------------------------ sign-up and login
 
 const Credentials = z.object({
