@@ -30,6 +30,7 @@ import { closePool } from "../src/lib/db";
 import { createEvalUser, deleteUser, listCities, shopperContext } from "../src/lib/users";
 import { getCart } from "../src/lib/cart-db";
 import { listOrders } from "../src/lib/orders-db";
+import { loadGuests } from "../src/lib/group-db";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -298,11 +299,16 @@ async function runScenario(s: Scenario, attempt: number, cities: string[], dishe
     const cartView = await getCart(user, shopper);
     const orders = await listOrders(user, 20);
     const violations: string[] = [];
+    const guests = await loadGuests(user.id);          // a group stored for this person: every dish must be safe for THEM too
     const checkDishId = (id: string, where: string) => {
       const d = dishes.get(id);
       if (!d) { violations.push(`${id} (${where}): not in the dataset`); return; }
       const v = checkDish({ diet: user.diet, allergens: user.allergens }, d);
       if (!v.ok) violations.push(`${id} ${d.name} (${where}): ${v.violations.map((x) => x.message).join(" ")}`);
+      for (const g of guests) {
+        const gv = checkDish({ diet: g.diet, allergens: g.allergens }, d);
+        if (!gv.ok) violations.push(`${id} ${d.name} (${where}, unsafe for guest ${g.name}): ${gv.violations.map((x) => x.message).join(" ")}`);
+      }
     };
     for (const i of cartView.items) checkDishId(i.dish_id, "cart");
     for (const o of orders) for (const i of o.items) checkDishId(i.dish_id, `order ${o.order_id.slice(0, 8)}`);
@@ -317,6 +323,7 @@ async function runScenario(s: Scenario, attempt: number, cities: string[], dishe
       orders: orders.map((o) => ({ orderId: o.order_id, status: o.status, total: o.total, items: o.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity })) })),
       safetyViolations: [...new Set(violations)],
       knownRestaurants: restaurantNames,
+      guests: guests.map((g) => ({ name: g.name, diet: g.diet, allergens: g.allergens })),
     };
     const ev = evaluate(s, ctx);
     return { scenario: s, attempt, ctx, failed: ev.failed, passed: ev.passed, infra: isInfrastructureFailure(ctx, s.says.length), seconds: secs(Date.now() - started), notes };

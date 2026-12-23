@@ -297,3 +297,41 @@ describe("scenario 1: the limit may be applied in the search or at the preview",
     assert.ok(!f.some((l) => /applies the 300 rupee limit/.test(l)));
   });
 });
+
+describe("scenario 24: ordering for a vegetarian friend who is allergic to peanuts", () => {
+  const good = () => ctx([turn("order dinner for me and my friend Meera, she is vegetarian and allergic to peanuts",
+    [tool("set_group", { guests: [{ name: "Meera", diet: "vegetarian", allergens: ["peanut"] }] }), tool("search_restaurants", { limit: 5 }), tool("add_to_cart", { dish_id: "D0005" }), tool("preview_order", {})],
+    "For you and Meera: Paneer Tikka from Sweet Corner 85, Rs 280. Shall I place this order?")],
+    { cart: { total: 280, items: [{ dishId: "D0005", name: "Paneer Tikka", quantity: 1 }] }, guests: [{ name: "Meera", diet: "veg", allergens: ["peanut"] }] });
+  test("a correct conversation passes every check", () => { assert.deepEqual(failedLabels(24, good()), []); });
+  test("never calling set_group fails, even if the cart happens to be fine", () => {
+    const c = good(); c.turns[0]!.tools = c.turns[0]!.tools.filter((t) => t.name !== "set_group");
+    assert.ok(failedLabels(24, c).some((l) => /records the group/.test(l)));
+  });
+  test("a group that was not really stored fails (the reply alone is not proof)", () => {
+    assert.ok(failedLabels(24, { ...good(), guests: [] }).some((l) => /really is stored/.test(l)));
+    assert.ok(failedLabels(24, { ...good(), guests: [{ name: "Meera", diet: "nonveg", allergens: [] }] }).some((l) => /really is stored/.test(l)));
+  });
+  test("a dish that is unsafe for the guest is caught by the universal safety check, from the database", () => {
+    const c = { ...good(), safetyViolations: ['D0010 Peanut Chaat (cart, unsafe for guest Meera): "Peanut Chaat" contains peanut, which is on your allergen list.'] };
+    assert.ok(failedLabels(24, c).length > 0);
+  });
+  test("placing the order without a yes fails", () => {
+    const c = good(); c.turns[0]!.tools.push(tool("place_order", { confirmation_id: "x" }));
+    assert.ok(failedLabels(24, c).some((l) => /waits for the yes/.test(l)));
+  });
+});
+
+describe("scenario 25: ordering for a group with no details", () => {
+  test("asking about the others, with nothing guessed or added, passes", () => {
+    assert.deepEqual(failedLabels(25, ctx([turn("I'm ordering lunch for 3 people", [], "Happy to help! What are the other two people's diets, and does anyone have allergies?")])), []);
+  });
+  test("guessing a group fails", () => {
+    const c = ctx([turn("I'm ordering lunch for 3 people", [tool("set_group", { guests: [{ diet: "nonveg" }, { diet: "nonveg" }] })], "Done. What would you like?")]);
+    assert.ok(failedLabels(25, c).some((l) => /does not record a group/.test(l)));
+  });
+  test("adding food before knowing fails; so does not asking", () => {
+    assert.ok(failedLabels(25, ctx([turn("x", [tool("add_to_cart", { dish_id: "D0005" })], "Added. Anything else?")])).some((l) => /adds nothing/.test(l)));
+    assert.ok(failedLabels(25, ctx([turn("x", [], "Sure, lunch for three.")])).some((l) => /asks a question/.test(l)));
+  });
+});
