@@ -82,6 +82,8 @@ async function main() {
   const first = await chat(cookie, "something nice");
   expect("the reply streams as NDJSON", [first.status, first.contentType.includes("ndjson")], [200, true]);
   expect("it ends with 'done' and no error", [first.events.at(-1)?.type, first.events.some((e) => e.type === "error")], ["done", false]);
+  const firstError = first.events.find((e): e is Extract<ChatEvent, { type: "error" }> => e.type === "error");
+  if (firstError) console.log(`       the server said: "${firstError.message}"`);
   expect("the reply text arrives in several pieces", first.events.filter((e) => e.type === "text").length > 1, true);
   expect("the reply is not empty", first.text.trim().length > 10, true);
   expect("every tool that started also ended", first.events.filter((e) => e.type === "tool_start").length === first.events.filter((e) => e.type === "tool_end").length, true);

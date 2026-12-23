@@ -91,7 +91,7 @@ There is no background worker. An order's status is a pure function of its place
 
 ## How it is tested
 
-Unit tests cover the rules (377 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
+Unit tests cover the rules (382 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
 
 ## Trade-offs I chose
 

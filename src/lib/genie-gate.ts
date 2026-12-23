@@ -133,3 +133,33 @@ export function shouldTryNextModel(e: unknown): boolean {
   return status?.statusCode === 404 || status?.lastError?.statusCode === 404
     || /no longer available|is not found for API version|model .{0,60}not found/i.test(text);
 }
+
+/**
+ * Remembers which models just failed, so the next turn goes straight to one that works instead of
+ * spending a request, and several seconds, on a model known to be out of quota. A model that is out of
+ * quota for the DAY is skipped for 15 minutes; one that is busy for 20 seconds. A model on cooldown is
+ * moved to the END of the list, never removed: if every model is cooling down, they are all still tried.
+ */
+export class ModelCooldowns {
+  private until = new Map<string, number>();
+  constructor(private now: () => number = Date.now) {}
+
+  /** Records a failure of a model, given everything the failure said. */
+  markFailed(modelId: string, failure: string): void {
+    const kind = quotaKind(failure);
+    const ms = kind === "daily" ? 15 * 60_000
+      : kind !== null ? 60_000
+      : /high demand|overloaded|unavailable|\b503\b/i.test(failure) ? 20_000
+      : 0;
+    if (ms > 0) this.until.set(modelId, this.now() + ms);
+  }
+
+  isCoolingDown(modelId: string): boolean {
+    return (this.until.get(modelId) ?? 0) > this.now();
+  }
+
+  /** The models in the order to try them: those not cooling down first (in their original order), then the rest. */
+  order(chain: string[]): string[] {
+    return [...chain.filter((m) => !this.isCoolingDown(m)), ...chain.filter((m) => this.isCoolingDown(m))];
+  }
+}

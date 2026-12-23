@@ -54,6 +54,13 @@ const PAUSE_MS = Math.max(0, Number(opt.pause) || 0) * 1000;
 const ONLY = opt.only ? new Set(opt.only.split(",").map((s) => Number(s.trim())).filter(Boolean)) : null;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let interrupted = false;
+process.on("SIGINT", () => {
+  if (interrupted) process.exit(130);
+  interrupted = true;
+  console.log("\n  Stopping. The report is written with what has finished so far (press Ctrl+C again to quit at once).");
+});
 const secs = (ms: number) => Math.round(ms / 100) / 10;
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.floor(s.length / 2)]!; };
 const pct95 = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.min(s.length - 1, Math.floor(s.length * 0.95))]!; };
@@ -102,6 +109,7 @@ async function commandStep(
   title: string, command: string, timeoutMs: number,
   judge: (out: string, code: number | null) => { status: Status; headline: string; details?: string[] },
 ): Promise<StepResult> {
+  if (interrupted) { const skippedStep = skipped(title, "stopped by you"); steps.push(skippedStep); return skippedStep; }
   process.stdout.write(`  running: ${title} ...`);
   const r = await runCommand(command, timeoutMs);
   const clean = mask(r.output);
@@ -503,7 +511,7 @@ async function main() {
     const dishes = new Map(ds.dishes.map((d) => [d.id, d]));
     const chosen = SCENARIOS.filter((s) => !ONLY || ONLY.has(s.id));
     for (const s of chosen) {
-      for (let attempt = 1; attempt <= REPEAT; attempt++) {
+      for (let attempt = 1; attempt <= REPEAT && !interrupted; attempt++) {
         process.stdout.write(`    #${String(s.id).padStart(2)} ${s.name.slice(0, 70)}${REPEAT > 1 ? ` [${attempt}/${REPEAT}]` : ""} ...`);
         try {
           const run = await runScenario(s, attempt, cities, dishes, ds.restaurants.map((r) => r.name));

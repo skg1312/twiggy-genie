@@ -22,7 +22,7 @@ import {
 } from "./genie-prompt";
 import {
   HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED, highValueDecision,
-  mustWaitForUser, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE,
+  failureText, ModelCooldowns, mustWaitForUser, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE,
 } from "./genie-gate";
 import { inventedRestaurants } from "./reply-guards";
 import { addUsage, extractUsage, type Usage } from "./usage";
@@ -199,6 +199,9 @@ export async function loadGenieState(userId: string, turnStartedAt: Date): Promi
   };
 }
 
+/** Shared by every turn handled by this server instance: a model that just failed is tried last. */
+const cooldowns = new ModelCooldowns();
+
 /** Every real restaurant name, loaded once. Used to catch replies that name restaurants that do not exist. */
 let restaurantNames: string[] | null = null;
 async function knownRestaurantNames(): Promise<string[]> {
@@ -253,16 +256,18 @@ export async function runGenieTurn(args: {
 
     // Try each model in turn. Move on only if nothing has changed yet (replaying a turn that already added
     // to the cart would add twice) and the failure is one another model could fix: busy, out of quota, retired.
-    let modelUsed = names.chain[0]!;
+    const order = cooldowns.order(names.chain);
+    let modelUsed = order[0]!;
     let result: Awaited<ReturnType<typeof attempt>> | undefined;
     let lastError: unknown;
-    for (const modelId of names.chain) {
+    for (const modelId of order) {
       try {
         result = await attempt(modelId);
         modelUsed = modelId;
         break;
       } catch (e) {
         lastError = e;
+        cooldowns.markFailed(modelId, failureText(e));
         if (session.executedCalls() === 0 && shouldTryNextModel(e)) continue;
         throw e;
       }

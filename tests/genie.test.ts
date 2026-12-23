@@ -4,7 +4,7 @@ import { buildGenieInstructions, cleanForPrompt, dropFinalAssistantText, extract
 import { addUsage, extractUsage } from "../src/lib/usage";
 import {
   highValueDecision, HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED,
-  failureText, isTransientModelError, mustWaitForUser, quotaKind, quotaName, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
+  failureText, isTransientModelError, ModelCooldowns, mustWaitForUser, quotaKind, quotaName, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE, USER_CONFIRMATION_REQUIRED,
 } from "../src/lib/genie-gate";
 import { HIGH_VALUE_THRESHOLD } from "../src/lib/guardrails";
 
@@ -442,5 +442,44 @@ describe("when to try the next model", () => {
   });
   test("a bad request, a bad key or a bug: no (another model would not fix it)", () => {
     for (const e of [{ statusCode: 400 }, { statusCode: 401 }, { statusCode: 403 }, new TypeError("x is undefined"), null]) assert.equal(shouldTryNextModel(e), false, JSON.stringify(e));
+  });
+});
+
+describe("skipping a model that just failed", () => {
+  const clock = () => { let t = 1_000_000; return { now: () => t, advance: (ms: number) => { t += ms; } }; };
+  const DAILY = "You exceeded your current quota GenerateRequestsPerDayPerProjectPerModel-FreeTier";
+  const CHAIN = ["a", "b", "c"];
+
+  test("with no failures the order is unchanged", () => {
+    assert.deepEqual(new ModelCooldowns().order(CHAIN), CHAIN);
+  });
+  test("a model out of its DAILY quota goes to the end for 15 minutes, then comes back to its place", () => {
+    const c = clock(); const cd = new ModelCooldowns(c.now);
+    cd.markFailed("a", DAILY);
+    assert.deepEqual(cd.order(CHAIN), ["b", "c", "a"]);
+    c.advance(14 * 60_000);
+    assert.deepEqual(cd.order(CHAIN), ["b", "c", "a"]);
+    c.advance(61_000);
+    assert.deepEqual(cd.order(CHAIN), CHAIN);
+  });
+  test("a busy model (503) is skipped only briefly; a per-minute limit for a minute", () => {
+    const c = clock(); const cd = new ModelCooldowns(c.now);
+    cd.markFailed("a", "503 This model is currently experiencing high demand");
+    cd.markFailed("b", "Quota exceeded: GenerateRequestsPerMinutePerProjectPerModel, retry in 31s");
+    assert.deepEqual(cd.order(CHAIN), ["c", "a", "b"]);
+    c.advance(21_000);
+    assert.deepEqual(cd.order(CHAIN), ["a", "c", "b"]);          // a (busy for 20 s) is back; b (per-minute limit, 60 s) is still last
+    c.advance(40_000);
+    assert.deepEqual(cd.order(CHAIN), CHAIN);
+  });
+  test("when EVERY model is cooling down, all are still tried (in their original order)", () => {
+    const cd = new ModelCooldowns();
+    for (const m of CHAIN) cd.markFailed(m, DAILY);
+    assert.deepEqual(cd.order(CHAIN), CHAIN);
+  });
+  test("a failure that is not about availability (a bad request) does not put a model on cooldown", () => {
+    const cd = new ModelCooldowns();
+    cd.markFailed("a", "400 Invalid argument: something about the request");
+    assert.deepEqual(cd.order(CHAIN), CHAIN);
   });
 });
