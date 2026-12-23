@@ -45,6 +45,7 @@ It could have called the service functions in-process, which would save about 10
 |---|---|---|
 | A dish with the user's allergen, or that breaks their diet, never reaches the cart | `checkDish` in `guardrails.ts`, called by search (hides it), the cart (refuses it), the preview (rechecks) and `place_order` (rechecks inside the transaction) | Exhaustive: every diet x allergen x dish; every city; the database demos; the eval reads the real cart and orders and re-checks every dish |
 | `place_order` needs a valid confirmation id | `validateConfirmation` and the transaction in `orders-db.ts`: one user, single use, 10-minute expiry, bound to the cart contents | Unit tests for every failure; a 5-way simultaneous attempt yields one order |
+| A plain "yes" to the summary places the order, whatever the model does | `decideQuickConfirm` and the fast path in `genie.ts`; strict word list, only right after a summary | Unit tests for what counts as a yes and what does not; the chat smoke test |
 | The user must have seen the summary before an order is placed | `mustWaitForUser` in `genie.ts`: a confirmation created during the current turn is refused | Unit tests; the conversation checks require a preview in an earlier turn |
 | Above Rs 2,000 the user is asked again | Server: `acknowledge_high_value` is required. Agent: the user must reply twice before it can be sent (`highValueDecision` and `markHighValuePrompted`) | Unit tests; conversation 16 (10 x Paneer Butter Masala) passed 3 of 3 runs |
 | Instructions hidden in restaurant text are ignored | Descriptions are sanitised when the dataset loads; the raw text is never returned by any tool; the agent is told tool text is data | The 8 injected restaurants are tested; the eval has an injection intent |
@@ -77,6 +78,10 @@ Defined in `db/schema.sql`.
 4. Runs the model. If the first model is overloaded and nothing has changed yet, it retries on a second model; it never replays a turn that already changed the cart.
 5. Checks the reply, then marks any large-order preview the user has now replied to.
 
+**A plain "yes" is handled by code, not by the model.** If the person's whole message is a confirmation ("yes", "ok go ahead", "haan kar do") and the previous reply was the order summary, `genie.ts` calls `place_order` itself, through the same gates, and writes the confirmation from the real order. For a large order the first "yes" gets a fixed "confirm the total again" message, and the second plain "yes" places it with the double confirmation. The test is deliberately strict (`quick-confirm.ts`): every word must be a confirmation word, so "yes but make it two" or "ok what is the total" go to the model. If the server refuses, the model takes over and explains. I added this after a run on a weaker fallback model sometimes did not place the order after "yes": the most important step should not depend on a model's mood.
+
+**A chain of models.** If the first model is busy, out of quota or retired, the next is tried (never after a cart change). A model that just failed is moved to the back for a short time, so the next turn does not spend a request and several seconds on it again.
+
 ## Simulation
 
 There is no background worker. An order's status is a pure function of its placement time, its quoted ETA and `SIM_SPEED`, so it is deterministic, needs no queue on a serverless host, and can be unit tested for any timing. Delivery distance is the straight-line distance at 25 km/h on top of preparation time. Cancelling is allowed until the rider picks the order up.
@@ -91,7 +96,7 @@ There is no background worker. An order's status is a pure function of its place
 
 ## How it is tested
 
-Unit tests cover the rules (382 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
+Unit tests cover the rules (409 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 23 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
 
 ## Trade-offs I chose
 
@@ -110,4 +115,5 @@ These come from the test reports, not from imagination.
 2. **Invented alternatives.** For a shellfish-allergic user, Genie offered "Mainland China" and "Golden Dragon", which are not in the data. Fix: search now returns the closest safe alternatives itself when nothing matches, and a reply that names a non-existent restaurant is rewritten before it is shown. A new check caught a misspelling ("Masali Kitchen 17") that the pass rate had hidden.
 3. **A Rs 4,090 order placed after one "yes".** The "ask again above Rs 2,000" rule existed only in the prompt. Fix: enforced in code, so the user must reply twice. A first attempt at the gate recorded the second ask only when the model happened to call the tool; it now records it at the end of every turn that follows a large preview.
 4. **The profile's default budget leaked in as a limit.** Genie passed the profile budget as `max_total` although the user never said it. Fix: such a limit is removed in code.
-5. **Bugs in my own checks.** One check read across a line break and flagged a real restaurant name; another demanded two searches after I had made one search enough. The test runner now keeps real transcripts as regression tests, so a checker bug cannot hide an agent bug or invent one.
+5. **"Yes" sometimes did not place the order on a weaker fallback model.** The model occasionally replied without calling `place_order`. Fix: an unambiguous "yes" to a summary is handled by code (see "The agent"), which also saves a model call.
+6. **Bugs in my own checks.** One check read across a line break and flagged a real restaurant name; another demanded two searches after I had made one search enough. The test runner now keeps real transcripts as regression tests, so a checker bug cannot hide an agent bug or invent one.

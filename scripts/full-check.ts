@@ -355,7 +355,7 @@ function transcript(r: ScenarioRun): string[] {
     out.push(`  you> ${t.user}`);
     for (const c of t.tools) out.push(`    [tool] ${c.name} ${JSON.stringify(c.input)} -> ${c.ok ? "ok" : `ERROR ${c.errorCode}`}`);
     out.push(`  genie> ${t.error ? `(ERROR: ${t.error})` : t.reply.trim().replace(/\n/g, "\n         ")}`);
-    out.push(`    (${t.modelUsed}, ${t.steps} step(s), ${secs(t.ms)} s)`);
+    out.push(`    (${t.modelUsed === "-" ? "handled by code, no model" : t.modelUsed}, ${t.steps} step(s), ${secs(t.ms)} s)`);
   }
   out.push(`  final cart: ${r.ctx.cart.items.map((i) => `${i.name} x${i.quantity}`).join(", ") || "empty"} (Rs ${r.ctx.cart.total})`);
   out.push(`  orders: ${r.ctx.orders.map((o) => `${o.status} Rs ${o.total}`).join("; ") || "none"}`);

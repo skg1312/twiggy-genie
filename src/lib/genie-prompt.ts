@@ -60,9 +60,12 @@ export interface GenieState {
   statedAmount: number | null;
   /** The time in India now, so suggestions can suit the meal. */
   localTime?: { clock: string; meal: string };
+  /** The most recent order, so "cancel that" or "where is it" works whichever step placed it. */
+  recentOrder?: { id: string; status: string; restaurant: string; total: number } | null;
 }
 
 const CONFIRMATION_ID = /^cnf_[A-Za-z0-9_-]{10,80}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // An amount limit the USER wrote: "under 300", "within Rs. 400", "budget is 500", "300 ke andar".
 // Times and quantities ("under 30 minutes", "within 2 km") are excluded, and only amounts of 50 or more count.
@@ -147,13 +150,17 @@ export function renderState(state: GenieState): string {
     ? `\n- The user mentioned an amount limit of Rs ${n}. ALWAYS use max_price=${n} in your searches (no single dish may cost more than the limit, whichever way it was meant). If the limit covers the WHOLE order, also pass max_total=${n} on EVERY preview_order call.`
     : "";
 
+  const o = state.recentOrder;
+  const recent = o && UUID.test(o.id)
+    ? `\n- Most recent order: id ${o.id} from ${cleanForPrompt(o.restaurant, 60)}, Rs ${o.total}, status ${cleanForPrompt(o.status, 20)}. Use this id to track or cancel it. Never show the id to the user.`
+    : "";
   const time = state.localTime ? `\n- Local time in India: ${state.localTime.clock} (${state.localTime.meal}).` : "";
 
   return `
 
 CURRENT STATE (read from the server just now; trust it over your memory of the conversation)
 - Cart: ${cart}
-- ${pending}${amount}${time}`;
+- ${pending}${amount}${recent}${time}`;
 }
 
 export function buildGenieInstructions(

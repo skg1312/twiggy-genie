@@ -16,7 +16,11 @@ import { createMCPClient } from "@ai-sdk/mcp";
 import { generateText, isStepCount, type ModelMessage } from "ai";
 import { query } from "./db";
 import { loadCartRows } from "./cart-db";
-import { cartHash } from "./guardrails";
+import { cartHash, HIGH_VALUE_THRESHOLD } from "./guardrails";
+import { listOrders } from "./orders-db";
+import {
+  askAgainReply, decideQuickConfirm, isHinglishYes, parseToolJson, placedReply, previousTurnSummary, type PlacedOrder,
+} from "./quick-confirm";
 import {
   buildGenieInstructions, dropFinalAssistantText, extractStatedAmount, genieModelNames, mealTime, userTexts, type GenieState,
 } from "./genie-prompt";
@@ -199,6 +203,12 @@ export async function loadGenieState(userId: string, turnStartedAt: Date): Promi
   };
 }
 
+/** The user's most recent order, for the model's state. */
+async function latestOrder(user: User): Promise<GenieState["recentOrder"]> {
+  const [o] = await listOrders(user, 1);
+  return o ? { id: o.order_id, status: o.status, restaurant: o.restaurant.name, total: o.total } : null;
+}
+
 /** Shared by every turn handled by this server instance: a model that just failed is tried last. */
 const cooldowns = new ModelCooldowns();
 
@@ -220,6 +230,8 @@ export interface GenieTurnResult {
   steps: number;
   /** Tokens used (all model calls this turn), or null when the SDK did not report them. */
   usage: Usage;
+  /** Set when code handled a plain "yes" itself, with no model call. */
+  handledByCode?: "placed" | "asked-again";
 }
 
 /**
@@ -243,7 +255,43 @@ export async function runGenieTurn(args: {
       ...(await loadGenieState(args.user.id, session.turnStartedAt)),
       statedAmount: extractStatedAmount(userMessages),
       localTime: mealTime(new Date()),
+      recentOrder: await latestOrder(args.user),
     };
+
+    // A plain "yes" to the order summary is handled by code: placing the order is the most important step in
+    // the product, so it does not depend on a model deciding to do it. Anything less clear goes to the model.
+    const lastUserText = userMessages[userMessages.length - 1] ?? "";
+    const quick = decideQuickConfirm({ text: lastUserText, pending: state.pendingPreview, previous: previousTurnSummary(args.messages) });
+    const byCode = (text: string, kind: "placed" | "asked-again", historyNote?: string): GenieTurnResult => ({
+      text,
+      newMessages: [{ role: "assistant", content: historyNote ? `${text}\n\n${historyNote}` : text }],
+      trace: session.trace, notes: session.notes, modelUsed: "-", steps: 0,
+      usage: { inputTokens: null, outputTokens: null }, handledByCode: kind,
+    });
+    if (quick.kind === "ask-again") {
+      session.notes.push("a plain yes to a large order: the total was asked again by code, no model call");
+      await markHighValuePrompted(args.user.id, session.turnStartedAt);
+      return byCode(askAgainReply(quick.total, HIGH_VALUE_THRESHOLD, isHinglishYes(lastUserText)), "asked-again");
+    }
+    if (quick.kind === "place") {
+      const placeOrder = session.tools["place_order"] as { execute?: (input: unknown, options: unknown) => Promise<unknown> } | undefined;
+      try {
+        const out = await placeOrder?.execute?.(
+          { confirmation_id: quick.confirmationId, ...(quick.acknowledgeHighValue ? { acknowledge_high_value: true } : {}) },
+          { toolCallId: "confirmation-by-code", messages: [] });
+        if (out !== undefined && toolErrorCode(out) === null) {
+          const order = parseToolJson(out) as PlacedOrder | null;
+          session.notes.push("a plain yes: the order was placed by code, no model call");
+          return byCode(placedReply(order, isHinglishYes(lastUserText)), "placed",
+            order?.order_id ? `(Internal note for Genie, never shown to the user: this order's id is ${order.order_id}.)` : undefined);
+        }
+        session.notes.push("placing by code was refused by the server; the model will explain");
+      } catch {
+        session.notes.push("placing by code was not possible; the model will handle the message");
+      }
+      // refused or failed: fall through to the model, which sees the same state and can explain
+    }
+
     const instructions = buildGenieInstructions(args.user, state);
     const attempt = (modelId: string, messages: ModelMessage[] = args.messages) => generateText({
       model: google(modelId),

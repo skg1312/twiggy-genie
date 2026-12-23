@@ -107,6 +107,10 @@ async function main() {
 
   const yes = await chat(cookie, "yes");
   expect("after 'yes' the order is placed", endedOk(yes, "place_order"), true);
+  if (!endedOk(yes, "place_order")) {
+    const steps = yes.events.filter((e) => e.type === "tool_start" || e.type === "tool_end").map((e) => e.type === "tool_start" ? `${e.name}` : `${e.ok ? "ok" : `ERROR ${e.errorCode}`}`).join(" -> ");
+    console.log(`       what happened: tools [${steps || "none"}]; reply: "${yes.text.replace(/\s+/g, " ").slice(0, 200)}"; ${yes.events.find((e) => e.type === "error") ? "the stream ended with an error" : "no stream error"}`);
+  }
   const orders = await call("GET", "/api/orders", cookie);
   expect("the order is listed with a status", [orders.body?.orders?.length, typeof orders.body?.orders?.[0]?.status], [1, "string"]);
   expect("the cart is empty again", (await call("GET", "/api/cart", cookie)).body?.cart?.items?.length, 0);

@@ -115,7 +115,7 @@ async function main() {
           turns.push({ user: text, reply: r.text, modelUsed: r.modelUsed, steps: r.steps, ms: Date.now() - t0, error: null,
             tools: r.trace.map((x) => ({ name: x.name, input: x.input, ok: x.ok, errorCode: x.errorCode })) });
           messages.push(...r.newMessages);
-          usage = addUsage(usage, r.usage); steps += r.steps; models.add(r.modelUsed);
+          usage = addUsage(usage, r.usage); steps += r.steps; if (r.modelUsed !== "-") models.add(r.modelUsed);
           return true;
         } catch (e) {
           const message = failureText(e) || String(e);

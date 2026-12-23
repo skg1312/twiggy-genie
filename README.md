@@ -98,7 +98,7 @@ On Vercel: import the repo, set `DATABASE_URL` and `GOOGLE_GENERATIVE_AI_API_KEY
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 382 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
+| `npm test` | 409 unit tests: safety rules checked against every diet, allergen and dish; the confirmation gate; cart and order logic; the MCP tool schemas; the agent's rules; the web logic. |
 | `npm run check:all` | Everything in one run, with reports in `reports/`: type check, unit tests, database demos (including double-spend and concurrency races), about 35 HTTP security probes, three black-box smoke tests (MCP, accounts, chat), and 23 scripted conversations judged against the database. |
 | `npm run smoke:mcp -- <url>` | An outside MCP client doing a full order against a deployment. |
 | `npm run eval` | The official evaluation above. It saves progress after every intent; if the model's free-tier quota runs out, continue later with `npm run eval -- --resume`. |
