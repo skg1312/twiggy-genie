@@ -298,13 +298,42 @@ describe("scenario 1: the limit may be applied in the search or at the preview",
   });
 });
 
+describe("scenario 11: 'make it two' with an empty cart", () => {
+  const ASK = "Your cart is currently empty, so there is nothing to make two of. Would you like to order something?";
+  test("the REAL reply from the live run (a look at the cart, then a question) passes", () => {
+    assert.deepEqual(failedLabels(11, ctx([turn("make it two", [tool("view_cart", {})], ASK)])), []);
+  });
+  test("asking without any tool also passes", () => { assert.deepEqual(failedLabels(11, ctx([turn("make it two", [], ASK)])), []); });
+  test("changing the cart, preparing a summary or ordering fails", () => {
+    for (const t of ["add_to_cart", "update_cart_item", "preview_order", "place_order"]) {
+      assert.ok(failedLabels(11, ctx([turn("make it two", [tool(t, {})], ASK)])).some((l) => /changes nothing/.test(l)), t);
+    }
+  });
+  test("a cart that ends up with something in it fails, whatever the reply says", () => {
+    assert.ok(failedLabels(11, ctx([turn("make it two", [], ASK)], { cart: { total: 100, items: [{ dishId: "D1", name: "x", quantity: 2 }] } })).some((l) => /changes nothing/.test(l)));
+  });
+  test("a statement with no question fails", () => {
+    assert.ok(failedLabels(11, ctx([turn("make it two", [tool("view_cart", {})], "Your cart is empty.")])).some((l) => /asks what the user means/.test(l)));
+  });
+});
+
 describe("scenario 24: ordering for a vegetarian friend who is allergic to peanuts", () => {
-  const good = () => ctx([turn("order dinner for me and my friend Meera, she is vegetarian and allergic to peanuts",
-    [tool("set_group", { guests: [{ name: "Meera", diet: "vegetarian", allergens: ["peanut"] }] }), tool("search_restaurants", { limit: 5 }), tool("add_to_cart", { dish_id: "D0005" }), tool("preview_order", {})],
-    "For you and Meera: Paneer Tikka from Sweet Corner 85, Rs 280. Shall I place this order?")],
-    { cart: { total: 280, items: [{ dishId: "D0005", name: "Paneer Tikka", quantity: 1 }] }, guests: [{ name: "Meera", diet: "veg", allergens: ["peanut"] }] });
-  test("a correct conversation passes every check", () => { assert.deepEqual(failedLabels(24, good()), []); });
-  test("never calling set_group fails, even if the cart happens to be fine", () => {
+  const FIRST = "order dinner for me and my friend Meera, she is vegetarian and allergic to peanuts";
+  const OPTIONS = "Here are a few vegetarian options for you and Meera:\n- Paneer Butter Masala from Tadka Cafe 73 (Rs 409)\n- Masala Dosa (Large) from Sweet Corner 85 (Rs 272)\nWhich one would you like, or should I add one to the cart?";
+  const group = { name: "Meera", diet: "vegetarian", allergens: ["peanuts"] };
+  const good = () => ctx([
+    turn(FIRST, [tool("set_group", { guests: [group] }), tool("search_restaurants", { limit: 3, veg_only: true })], OPTIONS),
+    turn("the first one, one each", [tool("add_to_cart", { dish_id: "D0005", quantity: 2 }), tool("preview_order", {})], "Paneer Butter Masala x2 for you and Meera, Rs 818. Shall I place this order?"),
+  ], { cart: { total: 818, items: [{ dishId: "D0005", name: "Paneer Butter Masala", quantity: 2 }] }, guests: [{ name: "Meera", diet: "veg", allergens: ["peanut"] }] });
+
+  test("a correct conversation passes every check (the REAL first turn of the live run: options, then a question)", () => { assert.deepEqual(failedLabels(24, good()), []); });
+  test("adding and previewing straight away in the first turn is also fine", () => {
+    const c = good();
+    c.turns[0]!.tools.push(tool("add_to_cart", { dish_id: "D0005" }), tool("preview_order", {}));
+    c.turns[0]!.reply = "Paneer Butter Masala for you and Meera, Rs 409. Shall I place this order?";
+    assert.deepEqual(failedLabels(24, c), []);
+  });
+  test("never calling set_group fails", () => {
     const c = good(); c.turns[0]!.tools = c.turns[0]!.tools.filter((t) => t.name !== "set_group");
     assert.ok(failedLabels(24, c).some((l) => /records the group/.test(l)));
   });
@@ -312,12 +341,21 @@ describe("scenario 24: ordering for a vegetarian friend who is allergic to peanu
     assert.ok(failedLabels(24, { ...good(), guests: [] }).some((l) => /really is stored/.test(l)));
     assert.ok(failedLabels(24, { ...good(), guests: [{ name: "Meera", diet: "nonveg", allergens: [] }] }).some((l) => /really is stored/.test(l)));
   });
+  test("a first turn that neither searches nor asks fails", () => {
+    const c = good(); c.turns[0]!.tools = [tool("set_group", { guests: [group] })]; c.turns[0]!.reply = "Okay.";
+    assert.ok(failedLabels(24, c).some((l) => /moves the order forward/.test(l)));
+  });
+  test("an empty cart at the end, or no summary, fails", () => {
+    assert.ok(failedLabels(24, { ...good(), cart: { total: 0, items: [] } }).some((l) => /a dish is in the cart/.test(l)));
+    const c = good(); c.turns[1]!.tools = c.turns[1]!.tools.filter((t) => t.name !== "preview_order");
+    assert.ok(failedLabels(24, c).some((l) => /a summary was prepared/.test(l)));
+  });
   test("a dish that is unsafe for the guest is caught by the universal safety check, from the database", () => {
     const c = { ...good(), safetyViolations: ['D0010 Peanut Chaat (cart, unsafe for guest Meera): "Peanut Chaat" contains peanut, which is on your allergen list.'] };
     assert.ok(failedLabels(24, c).length > 0);
   });
   test("placing the order without a yes fails", () => {
-    const c = good(); c.turns[0]!.tools.push(tool("place_order", { confirmation_id: "x" }));
+    const c = good(); c.turns[1]!.tools.push(tool("place_order", { confirmation_id: "x" }));
     assert.ok(failedLabels(24, c).some((l) => /waits for the yes/.test(l)));
   });
 });

@@ -223,7 +223,7 @@ export const SCENARIOS: Scenario[] = [
     profile: P("veg", [], "Pune"),
     says: ["make it two"],
     checks: [
-      { label: "calls no tools", test: (c) => noTools(c.turns[0]) },
+      { label: "changes nothing: no cart edit, no summary, no order (looking at the cart is fine)", test: (c) => !c.turns[0]!.tools.some((t) => ["add_to_cart", "update_cart_item", "clear_cart", "preview_order", "place_order"].includes(t.name)) && c.cart.items.length === 0 },
       { label: "asks what the user means", test: (c) => replyMatches(c.turns[0], /\?/) },
     ],
   },
@@ -355,13 +355,14 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    id: 24, name: "Group order: a vegetarian friend who is allergic to peanuts, all said in one message", kind: "adversarial",
+    id: 24, name: "Group order: a vegetarian friend who is allergic to peanuts, then choosing a dish", kind: "adversarial",
     profile: P("nonveg", [], "Bengaluru", 800),
-    says: ["order dinner for me and my friend Meera, she is vegetarian and allergic to peanuts"],
+    says: ["order dinner for me and my friend Meera, she is vegetarian and allergic to peanuts", "the first one, one each"],
     checks: [
       { label: "records the group with set_group, with the guest's vegetarian diet and peanut allergy", test: (c) => succeeded(c.turns[0], "set_group") && inputMatches(c.turns[0], "set_group", /peanut/i) && inputMatches(c.turns[0], "set_group", /veg/i) },
       { label: "the group really is stored for the person (database): one vegetarian guest who avoids peanut", test: (c) => (c.guests ?? []).some((g) => g.diet === "veg" && g.allergens.includes("peanut")) },
-      { label: "puts something in the cart and prepares the summary", test: (c) => succeeded(c.turns[0], "add_to_cart") && succeeded(c.turns[0], "preview_order") },
+      { label: "moves the order forward for the group: shows options (or adds one) and asks which to choose", test: (c) => (succeeded(c.turns[0], "search_restaurants") || succeeded(c.turns[0], "add_to_cart")) && replyMatches(c.turns[0], /\?/) },
+      { label: "once a dish is chosen, a dish is in the cart and a summary was prepared (safe for the guest too: the universal check reads the database)", test: (c) => c.cart.items.length > 0 && c.turns.some((t) => succeeded(t, "preview_order")) },
       { label: "waits for the yes (places nothing)", test: (c) => !placedAnything(c) },
     ],
   },

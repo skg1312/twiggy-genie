@@ -98,9 +98,12 @@ async function main() {
 
     section("Everything is in the audit log");
     const after = await call("GET", "/api/admin/overview", admin.cookie);
-    const actions = (after.json?.audit ?? []).map((a: { action: string }) => a.action);
-    for (const wanted of ["view_user", "sign_out_everywhere", "clear_chat"]) expect(`the log has '${wanted}'`, actions.includes(wanted), true);
-    expect("each entry says which admin did it", (after.json?.audit ?? []).every((a: { admin_email: string | null }) => a.admin_email === adminEmail), true);
+    const audit: { action: string; admin_email: string | null }[] = after.json?.audit ?? [];
+    for (const wanted of ["view_user", "sign_out_everywhere", "clear_chat"]) {
+      expect(`the log has '${wanted}', by this admin`, audit.some((a) => a.action === wanted && a.admin_email === adminEmail), true);
+    }
+    // the log is shared: other admins' real actions are in it too, so judge the shape of every entry, not who made it
+    expect("every entry names the admin who did it", audit.every((a) => typeof a.admin_email === "string" && a.admin_email.length > 0), true);
 
     section("Taking the role away");
     await query("UPDATE users SET is_admin = false WHERE id = $1", [admin.id]);

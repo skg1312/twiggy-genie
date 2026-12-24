@@ -370,6 +370,8 @@ describe("time of day (India)", () => {
     const t = buildGenieInstructions(user, { cart: null, pendingPreview: null, statedAmount: null, localTime: { clock: "13:05", meal: "lunch time" } });
     assert.match(t, /Local time in India: 13:05 \(lunch time\)/);
     assert.match(t, /suggesting two or three kinds of food that suit the meal time/);
+    assert.match(t, /never name a specific dish you have not searched for/);
+    assert.doesNotMatch(t, /biryani at lunch/, "the old example taught the model to suggest a dish Pune does not have");
   });
 });
 
