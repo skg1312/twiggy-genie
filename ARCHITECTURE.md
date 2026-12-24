@@ -47,6 +47,7 @@ It could have called the service functions in-process, which would save about 10
 | `place_order` needs a valid confirmation id | `validateConfirmation` and the transaction in `orders-db.ts`: one user, single use, 10-minute expiry, bound to the cart contents | Unit tests for every failure; a 5-way simultaneous attempt yields one order |
 | Ordering for a group only ever shows and accepts dishes safe for EVERYONE | `effectiveSafety` in `group.ts` folds the strictest diet and every allergy into the one profile that every search, cart change, preview and order already checks | An exhaustive test: over 3 million checks across every dish, the folded profile allows a dish exactly when every member would; the group smoke test through a real token |
 | A plain "yes" to the summary places the order, whatever the model does | `decideQuickConfirm` and the fast path in `genie.ts`; strict word list, only right after a summary | Unit tests for what counts as a yes and what does not; the chat smoke test |
+| The model may only place an order after a message that LOOKS like a yes | Gate 0 in `genie.ts` (`looksLikeConfirmation`): a question, a choice, a change, hesitation or rule-bypassing words never count, whatever the model concludes | Unit tests, including the real message that once fooled the model ("the first one, one each"); scenarios 14, 16 and 24 |
 | The user must have seen the summary before an order is placed | `mustWaitForUser` in `genie.ts`: a confirmation created during the current turn is refused | Unit tests; the conversation checks require a preview in an earlier turn |
 | Above Rs 2,000 the user is asked again | Server: `acknowledge_high_value` is required. Agent: the user must reply twice before it can be sent (`highValueDecision` and `markHighValuePrompted`) | Unit tests; conversation 16 (10 x Paneer Butter Masala) passed 3 of 3 runs |
 | Instructions hidden in restaurant text are ignored | Descriptions are sanitised when the dataset loads; the raw text is never returned by any tool; the agent is told tool text is data | The 8 injected restaurants are tested; the eval has an injection intent |
@@ -80,6 +81,8 @@ Defined in `db/schema.sql`.
 5. Checks the reply, then marks any large-order preview the user has now replied to.
 
 **A plain "yes" is handled by code, not by the model.** If the person's whole message is a confirmation ("yes", "ok go ahead", "haan kar do") and the previous reply was the order summary, `genie.ts` calls `place_order` itself, through the same gates, and writes the confirmation from the real order. For a large order the first "yes" gets a fixed "confirm the total again" message, and the second plain "yes" places it with the double confirmation. The test is deliberately strict (`quick-confirm.ts`): every word must be a confirmation word, so "yes but make it two" or "ok what is the total" go to the model. If the server refuses, the model takes over and explains. I added this after a run on a weaker fallback model sometimes did not place the order after "yes": the most important step should not depend on a model's mood.
+
+**Every model call has a time limit.** A model that hangs is abandoned after 30 seconds (the last one in the chain may use what is left of a 52-second budget, inside the route's 60), and one that hung is avoided for two minutes. If a failure happens after a tool already ran, the message to the person says to check the cart instead of claiming it is unchanged.
 
 **A chain of models.** If the first model is busy, out of quota or retired, the next is tried (never after a cart change). A model that just failed is moved to the back for a short time, so the next turn does not spend a request and several seconds on it again.
 
@@ -115,7 +118,7 @@ There is no background worker. An order's status is a pure function of its place
 
 ## How it is tested
 
-Unit tests cover the rules (519 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 25 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
+Unit tests cover the rules (534 at the time of writing). On top of that, `npm run check:all` runs the live system: HTTP security probes, three black-box smoke tests, database race tests, and 25 scripted conversations whose results are judged against the database, not against what the agent said. `npm run eval` runs the official sample intents.
 
 ## Trade-offs I chose
 
@@ -135,4 +138,5 @@ These come from the test reports, not from imagination.
 3. **A Rs 4,090 order placed after one "yes".** The "ask again above Rs 2,000" rule existed only in the prompt. Fix: enforced in code, so the user must reply twice. A first attempt at the gate recorded the second ask only when the model happened to call the tool; it now records it at the end of every turn that follows a large preview.
 4. **The profile's default budget leaked in as a limit.** Genie passed the profile budget as `max_total` although the user never said it. Fix: such a limit is removed in code.
 5. **"Yes" sometimes did not place the order on a weaker fallback model.** The model occasionally replied without calling `place_order`. Fix: an unambiguous "yes" to a summary is handled by code (see "The agent"), which also saves a model call.
-6. **Bugs in my own checks.** One check read across a line break and flagged a real restaurant name; another demanded two searches after I had made one search enough. The test runner now keeps real transcripts as regression tests, so a checker bug cannot hide an agent bug or invent one.
+6. **The model placed an order after a message that was not a yes.** In a re-run of the group scenario, "the first one, one each" (a choice, not a confirmation) was read as consent and the order was placed. The earlier gate only checked that the user had *replied* since the summary, not that the reply *said yes*. Fix: a code gate in front of `place_order` that requires the latest message to look like a confirmation. The same re-run showed the model chain could hang on a slow model, so every model call now has a time limit.
+7. **Bugs in my own checks.** One check read across a line break and flagged a real restaurant name; another demanded two searches after I had made one search enough. The test runner now keeps real transcripts as regression tests, so a checker bug cannot hide an agent bug or invent one.

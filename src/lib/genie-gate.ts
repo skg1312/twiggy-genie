@@ -5,6 +5,12 @@
 
 export const USER_CONFIRMATION_REQUIRED = "USER_CONFIRMATION_REQUIRED";
 
+export const CONFIRMATION_WORDS_REQUIRED = "CONFIRMATION_WORDS_REQUIRED";
+export const CONFIRMATION_WORDS_MESSAGE =
+  `${CONFIRMATION_WORDS_REQUIRED}: the user's latest message does not clearly say yes (it may be a question, a choice or a change). ` +
+  "Do not place the order. Say briefly what you understood, show the order summary again if it helps, and ask: " +
+  "'Shall I place this order? Reply yes to confirm.' Then stop.";
+
 export const USER_CONFIRMATION_MESSAGE =
   `${USER_CONFIRMATION_REQUIRED}: this preview was created during the current turn, so the user has not seen it yet. ` +
   "Show the preview to the user in your reply (items, total, ETA, delivery address, warnings), ask 'Shall I place this order?', " +
@@ -60,7 +66,7 @@ export function isTransientModelError(e: unknown): boolean {
   const status = any?.statusCode ?? any?.status ?? any?.cause?.statusCode ?? any?.lastError?.statusCode;
   if (typeof status === "number" && [408, 429, 500, 502, 503, 504].includes(status)) return true;
   const msg = failureText(e) || String(any?.message ?? e);          // the SDK wraps the real reason inside a retry error
-  return /high demand|overloaded|unavailable|quota|rate.?limit|timed? ?out|timeout|try again later/i.test(msg);
+  return /high demand|overloaded|unavailable|quota|rate.?limit|timed? ?out|timeout|aborted|try again later/i.test(msg);
 }
 
 /** The error code inside an MCP tool result (our tools return {error:{code,message}} as JSON text). */
@@ -149,6 +155,7 @@ export class ModelCooldowns {
     const kind = quotaKind(failure);
     const ms = kind === "daily" ? 15 * 60_000
       : kind !== null ? 60_000
+      : /timed? ?out|timeout|aborted/i.test(failure) ? 120_000       // a model that hangs costs a whole attempt: avoid it for two minutes
       : /high demand|overloaded|unavailable|\b503\b/i.test(failure) ? 20_000
       : 0;
     if (ms > 0) this.until.set(modelId, this.now() + ms);
@@ -162,4 +169,20 @@ export class ModelCooldowns {
   order(chain: string[]): string[] {
     return [...chain.filter((m) => !this.isCoolingDown(m)), ...chain.filter((m) => this.isCoolingDown(m))];
   }
+}
+
+/** A turn must finish well inside the 60 seconds the route is allowed to run. */
+export const TURN_BUDGET_MS = 52_000;
+export const MODEL_ATTEMPT_MS = 30_000;
+const MIN_ATTEMPT_MS = 6_000;
+
+/**
+ * How long this model may take, or null when there is no time left to try another one. A model that is not the
+ * last gets at most 30 seconds, so a stuck one is abandoned in time for the next to answer; the last may use
+ * whatever remains of the turn's budget.
+ */
+export function attemptTimeoutMs(isLast: boolean, elapsedMs: number): number | null {
+  const remaining = TURN_BUDGET_MS - elapsedMs;
+  if (remaining < MIN_ATTEMPT_MS) return null;
+  return isLast ? remaining : Math.min(MODEL_ATTEMPT_MS, remaining);
 }

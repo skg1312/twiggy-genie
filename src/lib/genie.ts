@@ -21,14 +21,14 @@ import { loadGuests } from "./group-db";
 import { loadMemory } from "./memory-db";
 import { listOrders } from "./orders-db";
 import {
-  askAgainReply, decideQuickConfirm, isHinglishYes, parseToolJson, placedReply, previousTurnSummary, type PlacedOrder,
+  askAgainReply, decideQuickConfirm, isHinglishYes, looksLikeConfirmation, parseToolJson, placedReply, previousTurnSummary, type PlacedOrder,
 } from "./quick-confirm";
 import {
   buildGenieInstructions, dropFinalAssistantText, extractStatedAmount, genieModelNames, mealTime, userTexts, type GenieState,
 } from "./genie-prompt";
 import {
   HIGH_VALUE_RECONFIRMATION_MESSAGE, HIGH_VALUE_RECONFIRMATION_REQUIRED, highValueDecision,
-  failureText, ModelCooldowns, mustWaitForUser, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE,
+  attemptTimeoutMs, CONFIRMATION_WORDS_MESSAGE, CONFIRMATION_WORDS_REQUIRED, failureText, ModelCooldowns, mustWaitForUser, removeInventedBudget, shouldTryNextModel, toolErrorCode, USER_CONFIRMATION_MESSAGE,
 } from "./genie-gate";
 import { inventedRestaurants } from "./reply-guards";
 import { addUsage, extractUsage, type Usage } from "./usage";
@@ -138,6 +138,11 @@ export async function openGenieSession(opts: {
             emit({ type: "tool_start", id: callId, name, input });
             if (name === "place_order") {
               const info = await previewInfo(opts.userId, input?.confirmation_id);
+              // Gate 0: the user's latest message must LOOK like a yes (not a question, a choice or a change).
+              if (!looksLikeConfirmation(opts.userMessages[opts.userMessages.length - 1] ?? "")) {
+                record(false, CONFIRMATION_WORDS_REQUIRED);
+                throw new Error(CONFIRMATION_WORDS_MESSAGE);
+              }
               // Gate 1: the user must have SEEN the preview (it must come from an earlier turn).
               if (mustWaitForUser(info?.createdAt ?? null, turnStartedAt)) {
                 record(false, "USER_CONFIRMATION_REQUIRED");
@@ -203,6 +208,13 @@ export async function loadGenieState(userId: string, turnStartedAt: Date): Promi
       : null,
     statedAmount: null,
   };
+}
+
+/** Marks a failure with whether any tool had already run, so "your cart is unchanged" is only said when it is true. */
+function tagToolsRan(e: unknown, toolsRan: boolean): unknown {
+  const err = e instanceof Error ? e : new Error(String(e));
+  try { (err as Error & { toolsRan?: boolean }).toolsRan = toolsRan; } catch { /* a frozen error: the message stays cautious */ }
+  return err;
 }
 
 /** The user's most recent order, for the model's state. */
@@ -297,8 +309,9 @@ export async function runGenieTurn(args: {
     }
 
     const instructions = buildGenieInstructions(args.user, state);
-    const attempt = (modelId: string, messages: ModelMessage[] = args.messages) => generateText({
+    const attempt = (modelId: string, timeoutMs: number, messages: ModelMessage[] = args.messages) => generateText({
       model: google(modelId),
+      abortSignal: AbortSignal.timeout(timeoutMs),      // a model that hangs is abandoned in time for the next one to answer
       instructions,
       messages,
       tools: session.tools as any,
@@ -312,9 +325,12 @@ export async function runGenieTurn(args: {
     let modelUsed = order[0]!;
     let result: Awaited<ReturnType<typeof attempt>> | undefined;
     let lastError: unknown;
-    for (const modelId of order) {
+    const turnStarted = Date.now();
+    for (const [i, modelId] of order.entries()) {
+      const limit = attemptTimeoutMs(i === order.length - 1, Date.now() - turnStarted);
+      if (limit === null) break;                                  // no time left to try another model
       try {
-        result = await attempt(modelId);
+        result = await attempt(modelId, limit);
         modelUsed = modelId;
         break;
       } catch (e) {
@@ -324,7 +340,7 @@ export async function runGenieTurn(args: {
         throw e;
       }
     }
-    if (!result) throw lastError;
+    if (!result) throw lastError ?? new Error("timed out: no model answered in time");
 
     // ALL messages this turn produced (tool calls and results of every step), not just the last
     // step's: in AI SDK 7, result.response is final-step only.
@@ -345,7 +361,9 @@ export async function runGenieTurn(args: {
             "Rewrite it using ONLY restaurants and dishes returned by tools in this conversation. " +
             "If you have not searched yet, call search_restaurants first and use its \"restaurants\" or \"suggestions\".",
         };
-        const retry = await attempt(modelUsed, [...args.messages, ...newMessages, correction]);
+        const retryLimit = attemptTimeoutMs(true, Date.now() - turnStarted);
+        if (retryLimit === null) throw new Error("no time left to rewrite");
+        const retry = await attempt(modelUsed, retryLimit, [...args.messages, ...newMessages, correction]);
         const stillInvented = inventedRestaurants(retry.text, known);
         if (stillInvented.length > 0) session.notes.push(`the rewrite still named: ${stillInvented.join(", ")}`);
         text = retry.text;
@@ -367,6 +385,8 @@ export async function runGenieTurn(args: {
       steps: result.steps?.length ?? 1,
       usage,
     };
+  } catch (e) {
+    throw tagToolsRan(e, session.executedCalls() > 0);          // so the message to the person can be honest about the cart
   } finally {
     await session.close();
   }

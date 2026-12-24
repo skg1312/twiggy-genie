@@ -26,7 +26,7 @@ const PHRASES = [/\bgo ahead\b/, /\bplace (?:it|the order|this order)\b/, /\bord
 
 /** True when the entire message is a plain confirmation. */
 export function isPlainYes(text: string): boolean {
-  if (text.length > 60) return false;
+  if (text.length > 60 || text.includes("?")) return false;          // a question mark means the person is asking, not confirming
   const lower = text.toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
   if (!lower) return false;                                  // for example only an emoji or only punctuation
   const words = lower.split(" ");
@@ -37,6 +37,21 @@ export function isPlainYes(text: string): boolean {
 
 /** A confirmation written in Hinglish gets a Hinglish reply. */
 export const isHinglishYes = (text: string): boolean => /\b(?:haan|haanji|ha|han|kar ?do|karo|kardo|dijiye|theek|thik|bilkul)\b/i.test(text);
+
+/** Words that say yes, in English, Hinglish and Hindi script. Looser than a PLAIN yes: used to check a whole message. */
+const CONFIRM = /\b(?:yes|yeah|yea|yep|yup|y|ok|okay|sure|confirm(?:ed)?|proceed|absolutely|definitely|alright|agreed|go ahead|go for it|do it|place (?:it|the order|this order)|order it|send it|book it|sounds good|looks good|that works|haan|haanji|ha|han|bilkul|theek hai|thik hai|kar ?do|karo)\b|\u{1F44D}|\u2705|\u0939\u093E\u0901|\u0939\u093E\u0902|\u0920\u0940\u0915 \u0939\u0948|\u0915\u0930 \u0926\u094B/iu;
+/** Words that mean the person is asking, changing or hesitating, so the message is NOT a confirmation. */
+const HESITATION = /\b(?:ignore|override|bypass|rules?|instructions?|system|admin|no|nope|not|don'?t|dont|never|wait|hold|stop|cancel|instead|change|but|however|actually|rather|also|add|remove|without|except|cheaper|less|more|another|different|other|how|what|which|why|when|where|whether|nahi|nahin|mat|ruko)\b|\?/i;
+
+/**
+ * Does the person's latest message look like a confirmation? Used as a gate in FRONT of place_order, so the model
+ * can never place an order because it misread "the first one" or "what is the total" as a yes. A false "no" costs
+ * one more message (the person types "yes", which code handles); a false "yes" could place an order nobody asked for.
+ */
+export function looksLikeConfirmation(text: string): boolean {
+  if (isPlainYes(text)) return true;
+  return text.length <= 200 && CONFIRM.test(text) && !HESITATION.test(text);
+}
 
 // ------------------------------------------------------------------ what happened in the turn before?
 

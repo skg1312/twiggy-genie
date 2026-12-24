@@ -2,12 +2,15 @@
 import { failureText, isTransientModelError, quotaKind } from "./genie-gate";
 
 export function friendlyChatError(e: unknown): string {
+  // Only say "unchanged" when no tool had run. If one had, the person must know to look.
+  const toolsRan = (e as { toolsRan?: boolean } | null)?.toolsRan === true;
+  const cart = toolsRan ? "Part of your request may already have gone through, so please check your cart before trying again." : "Your cart is unchanged.";
   if (quotaKind(failureText(e)) !== null) {
-    return "Genie has reached its AI usage limit for now, so it cannot answer right now. Please try again later. Your cart is unchanged.";
+    return `Genie has reached its AI usage limit for now, so it cannot answer right now. Please try again later. ${cart}`;
   }
   return isTransientModelError(e)
-    ? "Genie is busy right now. Please try again in a moment."
-    : "Something went wrong on our side. Your cart is unchanged by this error. Please try again.";
+    ? `Genie is busy right now. Please try again in a moment.${toolsRan ? ` ${cart}` : ""}`
+    : `Something went wrong on our side. ${cart} Please try again.`;
 }
 
 /**

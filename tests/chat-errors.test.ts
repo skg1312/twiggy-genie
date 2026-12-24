@@ -41,3 +41,22 @@ describe("the address Genie uses to call this app's own /mcp", () => {
     }
   });
 });
+
+describe("being honest about the cart", () => {
+  const tagged = (message: string, toolsRan: boolean) => Object.assign(new Error(message), { toolsRan });
+  test("when no tool had run, it says the cart is unchanged", () => {
+    assert.match(friendlyChatError(tagged("something broke", false)), /Your cart is unchanged/);
+    assert.match(friendlyChatError(tagged("You exceeded your current quota", false)), /Your cart is unchanged/);
+  });
+  test("when a tool HAD run, it never claims the cart is unchanged, and tells the person to look", () => {
+    for (const m of ["something broke", "You exceeded your current quota", "503 high demand", "The operation was aborted due to timeout"]) {
+      const t = friendlyChatError(tagged(m, true));
+      assert.doesNotMatch(t, /cart is unchanged/i, m);
+      assert.match(t, /check your cart/i, m);
+    }
+  });
+  test("an error that carries no information still says the cautious thing only when it must", () => {
+    assert.match(friendlyChatError(new Error("something broke")), /Your cart is unchanged/);
+    assert.match(friendlyChatError("a string"), /Something went wrong/);
+  });
+});
